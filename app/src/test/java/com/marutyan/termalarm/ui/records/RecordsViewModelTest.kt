@@ -2,7 +2,9 @@ package com.marutyan.termalarm.ui.records
 
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.FakeAlarmDao
+import com.marutyan.termalarm.data.FakeAppSettingsDao
 import com.marutyan.termalarm.data.FakeRingRecordDao
+import com.marutyan.termalarm.data.SettingsRepository
 import com.marutyan.termalarm.data.WakeRecordRepository
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.StopMethod
@@ -10,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -45,6 +48,7 @@ class RecordsViewModelTest {
 
     private lateinit var wakeRecordRepository: WakeRecordRepository
     private lateinit var alarmRepository: AlarmRepository
+    private lateinit var settingsRepository: SettingsRepository
     private lateinit var currentTime: MutableStateFlow<ZonedDateTime>
     private lateinit var viewModel: RecordsViewModel
 
@@ -53,8 +57,16 @@ class RecordsViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         wakeRecordRepository = WakeRecordRepository(FakeRingRecordDao())
         alarmRepository = AlarmRepository(FakeAlarmDao())
+        settingsRepository = SettingsRepository(FakeAppSettingsDao())
+        // 自動消音までを5分にする。範囲の終了時刻から5分たてば、最後の回の記録が無くても結果が決まる
+        runBlocking { settingsRepository.update { it.copy(silenceAfterMinutes = 5) } }
         currentTime = MutableStateFlow(at(friday, 12, 0))
-        viewModel = RecordsViewModel(wakeRecordRepository, alarmRepository, currentTime) { "H:mm" }
+        viewModel = RecordsViewModel(
+            wakeRecordRepository = wakeRecordRepository,
+            alarmRepository = alarmRepository,
+            settingsRepository = settingsRepository,
+            currentTime = currentTime,
+        ) { "H:mm" }
     }
 
     @After
@@ -230,7 +242,7 @@ class RecordsViewModelTest {
     }
 
     @Test
-    fun `範囲が終わっていないセッションは進行中と出し、平均から除き、終われば集計に入る`() = runTest {
+    fun `結果が決まっていないセッションは進行中と出し、平均から除き、自動消音までの分数を過ぎれば集計に入る`() = runTest {
         val termId = addTerm(startMinutes = 7 * 60, endMinutes = 9 * 60)
         recordSession(LocalDate.of(2026, 9, 7), "AAAT", alarmId = termId) // 月: 4回目
         recordSession(friday, "AT", alarmId = termId) // 今日: 2回目まで鳴った
@@ -248,10 +260,15 @@ class RecordsViewModelTest {
         // 今日の棒は結果が決まるまで点線
         assertEquals("…", during.weeklyBars[4].valueText)
         assertFalse(during.weeklyBars[4].isDone)
+        assertTrue(during.weeklyBars[4].isOngoing)
         // 平均は月曜の4回目だけ
         assertEquals(4.0, during.averageOccurrence!!, 0.0001)
 
-        currentTime.value = at(friday, 9, 0)
+        // 範囲の終了時刻を過ぎても、最後の回（9:00）の記録が無く、自動消音までの5分がたっていなければ進行中のまま
+        currentTime.value = at(friday, 9, 4)
+        assertTrue(viewModel.uiState.value.dailyRows.first().isOngoing)
+
+        currentTime.value = at(friday, 9, 5)
 
         val after = viewModel.uiState.value
         assertFalse(after.dailyRows.first().isOngoing)
@@ -259,6 +276,26 @@ class RecordsViewModelTest {
         assertEquals("2", after.weeklyBars[4].valueText)
         assertTrue(after.weeklyBars[4].isDone)
         assertEquals(3.0, after.averageOccurrence!!, 0.0001)
+    }
+
+    @Test
+    fun `日をまたぐタームの前日のセッションが進行中なら、その日の棒に進行中の印を付ける`() = runTest {
+        val termId = addTerm(startMinutes = 23 * 60, endMinutes = 60)
+        val thursday = friday.minusDays(1)
+        recordSession(thursday, "A", alarmId = termId, start = LocalTime.of(23, 0))
+        currentTime.value = at(friday, 0, 30)
+        startCollecting()
+
+        val bars = viewModel.uiState.value.weeklyBars
+        val thursdayBar = bars[3]
+        assertTrue(thursdayBar.isOngoing)
+        assertFalse(thursdayBar.isToday)
+        assertFalse(thursdayBar.isDone)
+        assertEquals("…", thursdayBar.valueText)
+        // 今日はまだ記録が無いだけなので、進行中の印は付けない
+        assertTrue(bars[4].isToday)
+        assertFalse(bars[4].isOngoing)
+        assertTrue(bars.filterIndexed { index, _ -> index != 3 }.none { it.isOngoing })
     }
 
     @Test

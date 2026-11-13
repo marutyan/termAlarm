@@ -11,6 +11,9 @@ import org.junit.Test
 
 private val TOKYO = ZoneId.of("Asia/Tokyo")
 
+// 進行中の判定のテストで使うセッションの開始日
+private val SESSION_DATE: LocalDate = LocalDate.of(2026, 9, 13)
+
 class WakeRecordTest {
 
     @Test
@@ -104,20 +107,62 @@ class WakeRecordTest {
     }
 
     @Test
-    fun `範囲の終了時刻より前なら進行中で、終了時刻ちょうどからは進行中ではない`() {
-        val today = LocalDate.of(2026, 9, 13)
+    fun `範囲の終了時刻より前なら進行中で、タームが分からなければ進行中ではない`() {
         val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
-        val session = SessionRecord(
-            alarmId = 1L,
-            sessionStart = today,
-            rangeStartAt = ZonedDateTime.of(today, java.time.LocalTime.of(7, 0), TOKYO),
-            rings = emptyList(),
-        )
+        val session = sessionOf(lastRecordedIndex = 1)
 
-        assertTrue(isSessionOngoing(session, schedule, ZonedDateTime.of(today, java.time.LocalTime.of(8, 59), TOKYO)))
-        assertFalse(isSessionOngoing(session, schedule, ZonedDateTime.of(today, java.time.LocalTime.of(9, 0), TOKYO)))
+        assertTrue(isSessionOngoing(session, schedule, todayAt(8, 59), silenceAfterMinutes = 5))
         // タームが削除されて分からない場合は進行中ではないとみなす
-        assertFalse(isSessionOngoing(session, null, ZonedDateTime.of(today, java.time.LocalTime.of(8, 0), TOKYO)))
+        assertFalse(isSessionOngoing(session, null, todayAt(8, 0), silenceAfterMinutes = 5))
+    }
+
+    @Test
+    fun `終了時刻を過ぎても最後の回の記録が無ければ、終了時刻と自動消音までの分数の和まで進行中`() {
+        // 7:00〜9:00を5分おき。0分から120分まで25回鳴り、最後の回のoccurrenceIndexは24
+        val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
+        val session = sessionOf(lastRecordedIndex = 23)
+
+        assertTrue(isSessionOngoing(session, schedule, todayAt(9, 0), silenceAfterMinutes = 5))
+        assertTrue(isSessionOngoing(session, schedule, todayAt(9, 4), silenceAfterMinutes = 5))
+        assertFalse(isSessionOngoing(session, schedule, todayAt(9, 5), silenceAfterMinutes = 5))
+    }
+
+    @Test
+    fun `自動消音しない設定なら最後の回の記録が書かれるまで進行中`() {
+        val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
+
+        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 23), schedule, todayAt(9, 0).plusDays(1), silenceAfterMinutes = null))
+        // 最後の回（occurrenceIndex 24）が記録されていれば、終了時刻ちょうどから進行中ではない
+        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 24), schedule, todayAt(9, 0), silenceAfterMinutes = null))
+        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 24), schedule, todayAt(8, 59), silenceAfterMinutes = null))
+    }
+
+    @Test
+    fun `タームを終了したセッションは範囲の途中でも進行中ではない`() {
+        val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60).copy(skippedSessionStart = SESSION_DATE)
+
+        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 3), schedule, todayAt(7, 30), silenceAfterMinutes = null))
+        // 別の日のセッションを終了していても、この日の判定には関係しない
+        val otherDaySkipped = schedule.copy(skippedSessionStart = SESSION_DATE.minusDays(1))
+        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 3), otherDaySkipped, todayAt(7, 30), silenceAfterMinutes = null))
+    }
+
+    // 2026-09-13の指定時刻
+    private fun todayAt(hour: Int, minute: Int): ZonedDateTime =
+        ZonedDateTime.of(SESSION_DATE, java.time.LocalTime.of(hour, minute), TOKYO)
+
+    // 7:00から5分おきに、occurrenceIndex 0からlastRecordedIndexまでを押して止めたセッション
+    private fun sessionOf(lastRecordedIndex: Int): SessionRecord {
+        val rangeStart = todayAt(7, 0)
+        return SessionRecord(
+            alarmId = 1L,
+            sessionStart = SESSION_DATE,
+            rangeStartAt = rangeStart,
+            rings = (0..lastRecordedIndex).map { index ->
+                val scheduled = rangeStart.plusMinutes(5L * index)
+                RingRecord(scheduled, scheduled.plusMinutes(1), StopMethod.TAP, index)
+            },
+        )
     }
 
     @Test
@@ -135,7 +180,7 @@ class WakeRecordTest {
             ZonedDateTime.of(LocalDate.of(2026, 9, 14), java.time.LocalTime.of(1, 0), TOKYO),
             sessionRangeEndAt(schedule, start, TOKYO),
         )
-        assertTrue(isSessionOngoing(session, schedule, ZonedDateTime.of(LocalDate.of(2026, 9, 14), java.time.LocalTime.of(0, 30), TOKYO)))
+        assertTrue(isSessionOngoing(session, schedule, ZonedDateTime.of(LocalDate.of(2026, 9, 14), java.time.LocalTime.of(0, 30), TOKYO), silenceAfterMinutes = 5))
     }
 
     // 範囲だけを指定したターム。ほかの項目は判定に使わない
@@ -149,46 +194,6 @@ class WakeRecordTest {
         label = "",
         enabled = true,
     )
-
-    @Test
-    fun `autoSilencedRatioが正しく求まり鳴動が0件なら0_0になる`() {
-        // 鳴動が0件のケース
-        assertEquals(0.0, autoSilencedRatio(emptyList()), 0.0001)
-
-        val today = LocalDate.of(2026, 9, 13)
-        val rangeStart = ZonedDateTime.of(today, java.time.LocalTime.of(7, 0), TOKYO)
-        val emptySession = SessionRecord(
-            alarmId = 1L,
-            sessionStart = today,
-            rangeStartAt = rangeStart,
-            rings = emptyList(),
-        )
-        assertEquals(0.0, autoSilencedRatio(listOf(emptySession)), 0.0001)
-
-        // 複数セッションにわたる計算のケース
-        val session1 = SessionRecord(
-            alarmId = 1L,
-            sessionStart = today,
-            rangeStartAt = rangeStart,
-            rings = listOf(
-                RingRecord(rangeStart, rangeStart.plusMinutes(1), StopMethod.CHALLENGE, 0),
-                RingRecord(rangeStart.plusMinutes(5), rangeStart.plusMinutes(6), StopMethod.TAP, 1),
-                RingRecord(rangeStart.plusMinutes(10), null, StopMethod.AUTO_SILENCED, 2),
-            ),
-        )
-        val session2 = SessionRecord(
-            alarmId = 1L,
-            sessionStart = today.plusDays(1),
-            rangeStartAt = rangeStart.plusDays(1),
-            rings = listOf(
-                RingRecord(rangeStart.plusDays(1), null, StopMethod.AUTO_SILENCED, 0),
-                RingRecord(rangeStart.plusDays(1).plusMinutes(5), rangeStart.plusDays(1).plusMinutes(6), StopMethod.CHALLENGE, 1),
-            ),
-        )
-
-        // 全5回の鳴動のうち AUTO_SILENCED は 2回。手計算: 2 / 5 = 0.4
-        assertEquals(0.4, autoSilencedRatio(listOf(session1, session2)), 0.0001)
-    }
 
     @Test
     fun `平均から起床とみなした回が無いセッションが除かれる`() {

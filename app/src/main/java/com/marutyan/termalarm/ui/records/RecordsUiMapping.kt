@@ -42,17 +42,19 @@ private val DAY_LABELS = listOf("月", "火", "水", "木", "金", "土", "日")
 
 /**
  * セッションの判定に使う、セッションの外から来る情報。
- * schedulesByIdはタームのIDから設定を引く表、nowは現在時刻、clockPatternは時刻の書式。
+ * schedulesByIdはタームのIDから設定を引く表、nowは現在時刻、clockPatternは時刻の書式、
+ * silenceAfterMinutesは自動消音までの分数（設定で止めないなら、または設定を読めないならnull）。
  */
 internal data class SessionContext(
     val schedulesById: Map<Long, AlarmSchedule>,
     val now: ZonedDateTime,
     val clockPattern: String,
+    val silenceAfterMinutes: Int?,
 )
 
 /**
  * 1つのセッションに、画面で使う判定を添えたもの。
- * isOngoingは範囲がまだ終わっていないか、termNameは一覧に出すタームの名前（タームが削除されていればnull）。
+ * isOngoingは結果がまだ決まっていないか（domainのisSessionOngoing）、termNameは一覧に出すタームの名前（タームが削除されていればnull）。
  */
 internal data class SessionEntry(
     val session: SessionRecord,
@@ -68,7 +70,7 @@ internal fun toSessionEntries(sessions: List<SessionRecord>, context: SessionCon
         val schedule = context.schedulesById[session.alarmId]
         SessionEntry(
             session = session,
-            isOngoing = isSessionOngoing(session, schedule, context.now),
+            isOngoing = isSessionOngoing(session, schedule, context.now, context.silenceAfterMinutes),
             termName = schedule?.let { termName(it, context.clockPattern) },
         )
     }
@@ -152,7 +154,7 @@ internal fun buildWeeklyBars(
 
 /**
  * 1日分の棒を作る。
- * 未来の日と鳴らなかった過去の日は細線、今日でまだ記録が無い日と範囲が終わっていない日は点線の「…」、
+ * 未来の日と鳴らなかった過去の日は細線、今日でまだ記録が無い日と進行中のセッションの日は点線の「…」、
  * 起床した日は回数の棒、鳴ったのに起床とみなせなかった日は警告色の「放置」の棒にする。
  */
 private fun weeklyBar(
@@ -175,6 +177,7 @@ private fun weeklyBar(
             isToday = isToday,
             isFuture = false,
             isWarningColor = false,
+            isOngoing = entry != null,
         )
         occurrence != null -> WeeklyBarUiModel(
             dayOfWeekText = dayLabel,
@@ -184,6 +187,7 @@ private fun weeklyBar(
             isToday = isToday,
             isFuture = false,
             isWarningColor = isWarningOccurrence(occurrence),
+            isOngoing = false,
         )
         // 鳴ったのに起床とみなせなかった日。起きられなかった日として、いちばん悪い値と同じ最大の高さで描く
         else -> WeeklyBarUiModel(
@@ -194,6 +198,7 @@ private fun weeklyBar(
             isToday = isToday,
             isFuture = false,
             isWarningColor = true,
+            isOngoing = false,
         )
     }
 }
@@ -209,6 +214,7 @@ private fun emptyBar(dayLabel: String, isFuture: Boolean): WeeklyBarUiModel = We
     isToday = false,
     isFuture = isFuture,
     isWarningColor = false,
+    isOngoing = false,
 )
 
 /**

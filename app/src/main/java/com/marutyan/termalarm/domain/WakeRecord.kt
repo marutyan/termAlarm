@@ -90,24 +90,32 @@ fun sessionRangeEndAt(schedule: AlarmSchedule, sessionStart: LocalDate, zone: Zo
 }
 
 /**
- * そのセッションの範囲がnowの時点でまだ終わっていないかを返す。進行中のセッションは平均から除き、一覧では進行中と出す。
+ * そのセッションの結果がnowの時点でまだ決まっていない（進行中）かを返す。進行中のセッションは平均から除き、一覧では進行中と出す。
+ *
  * scheduleはそのセッションのターム。タームが削除されて分からない（null）場合は、進行中ではないとみなす。
- * 終了時刻はいまのタームの設定から求めるため、範囲を後から変えると判定もそれに従う。
+ * 「タームを終了」したセッション（skippedSessionStartがそのセッションの開始日）は、起きてタームを終えたので進行中としない。
+ * 範囲の終了時刻より前は進行中とする。終了時刻を過ぎても、最後の回の記録がまだ無ければ進行中とする。
+ * 最後の回は止めるか自動消音されるまで記録されないため、その間に集計すると最後の回が抜けた結果になってしまう。
+ * silenceAfterMinutes（自動消音までの分数）があれば、終了時刻にその分数を足した時刻を進行中の上限とする。
+ * 記録が書かれないまま終わった場合（端末の電源が切れていたなど）に、いつまでも進行中のまま残らないようにするため。
+ * nullなら自動消音されないので、上限を置かず最後の回の記録が書かれるまで進行中とする。
+ * 終了時刻と回数はいまのタームの設定から求めるため、範囲を後から変えると判定もそれに従う。
  */
-fun isSessionOngoing(session: SessionRecord, schedule: AlarmSchedule?, now: ZonedDateTime): Boolean {
+fun isSessionOngoing(
+    session: SessionRecord,
+    schedule: AlarmSchedule?,
+    now: ZonedDateTime,
+    silenceAfterMinutes: Int?,
+): Boolean {
     if (schedule == null) return false
-    return now.isBefore(sessionRangeEndAt(schedule, session.sessionStart, now.zone))
-}
-
-/**
- * 複数セッションにおける自動消音（放置）の割合を求める。
- * 二度寝の傾向を把握するために用い、全セッションの全鳴動のうち AUTO_SILENCED が占める割合を 0.0〜1.0 の Double で返す。鳴動が1件も無ければ 0.0 を返す。
- */
-fun autoSilencedRatio(sessions: List<SessionRecord>): Double {
-    val allRings = sessions.flatMap { it.rings }
-    if (allRings.isEmpty()) return 0.0
-    val autoSilencedCount = allRings.count { it.stopMethod == StopMethod.AUTO_SILENCED }
-    return autoSilencedCount.toDouble() / allRings.size.toDouble()
+    if (schedule.skippedSessionStart == session.sessionStart) return false
+    val rangeEndAt = sessionRangeEndAt(schedule, session.sessionStart, now.zone)
+    if (now.isBefore(rangeEndAt)) return true
+    // occurrenceIndexは0始まりなので、最後の回はoccurrenceCount - 1
+    val lastOccurrenceIndex = occurrenceCount(schedule) - 1
+    if (session.rings.any { it.occurrenceIndex >= lastOccurrenceIndex }) return false
+    if (silenceAfterMinutes == null) return true
+    return now.isBefore(rangeEndAt.plusMinutes(silenceAfterMinutes.toLong()))
 }
 
 /**

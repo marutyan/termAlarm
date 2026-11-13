@@ -486,8 +486,8 @@ private fun WeeklyBarColumn(
                                 cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
                             )
                         }
-                        bar.isToday && !bar.isDone -> {
-                            // 今日の破線枠（残りの高さの半分を目安に描画）
+                        bar.isOngoing || (bar.isToday && !bar.isDone) -> {
+                            // 今日でまだ結果が無い日と進行中のセッションの日の破線枠（残りの高さの半分を目安に描画）
                             val barHeightPx = (size.height * 0.5f).coerceAtMost(size.height)
                             val stroke = Stroke(
                                 width = 1.dp.toPx(),
