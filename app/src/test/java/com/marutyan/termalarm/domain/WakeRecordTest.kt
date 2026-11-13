@@ -179,12 +179,7 @@ class WakeRecordTest {
         assertEquals(3.0, averages?.averageOccurrence ?: 0.0, 0.0001)
         assertEquals(15.0, averages?.averageDurationMinutes ?: 0.0, 0.0001)
 
-        assertEquals(3.0, averageWakeOccurrence(sessions) ?: 0.0, 0.0001)
-        assertEquals(15.0, averageWakeDurationMinutes(sessions) ?: 0.0, 0.0001)
-
         // 起床実績が1件も無い場合は null を返す
         assertNull(averageWakeMetrics(listOf(session3, session4)))
-        assertNull(averageWakeOccurrence(listOf(session3, session4)))
-        assertNull(averageWakeDurationMinutes(listOf(session3, session4)))
     }
 }

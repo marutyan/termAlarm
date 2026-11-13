@@ -101,24 +101,3 @@ fun averageWakeMetrics(sessions: List<SessionRecord>): WakeAverages? {
         averageDurationMinutes = durations.average(),
     )
 }
-
-/**
- * 複数セッションにおける「起床とみなした回」の平均を求める。
- * 起床とみなした回が無いセッションは平均から除く。対象が1件も無ければ null を返す。
- */
-fun averageWakeOccurrence(sessions: List<SessionRecord>): Double? {
-    val occurrences = sessions.mapNotNull { wakeOccurrence(it) }
-    if (occurrences.isEmpty()) return null
-    return occurrences.average()
-}
-
-/**
- * 複数セッションにおける「所要分数」の平均を求める。
- * 起床とみなした回が無いセッションは平均から除く。対象が1件も無ければ null を返す。
- */
-fun averageWakeDurationMinutes(sessions: List<SessionRecord>): Double? {
-    val durations = sessions.mapNotNull { wakeDurationMinutes(it) }
-    if (durations.isEmpty()) return null
-    return durations.average()
-}
-

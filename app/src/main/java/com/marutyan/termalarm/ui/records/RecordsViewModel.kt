@@ -5,22 +5,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.WakeRecordRepository
-import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.SessionRecord
-import com.marutyan.termalarm.domain.wakeDurationMinutes
-import com.marutyan.termalarm.domain.wakeOccurrence
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.temporal.TemporalAdjusters
-import java.util.Locale
 
 /**
  * 記録画面で表示対象とする集計期間の種別。
@@ -80,51 +74,21 @@ data class RecordsUiState(
 /**
  * 記録画面のビジネスロジックと状態管理を担当するViewModel。
  * WakeRecordRepositoryからセッション記録を取得し、domainの集計関数を通じて指標やグラフデータを算出する。
+ *
+ * [alarmRepository]は今は使っていない。呼び出し側（画面の組み立てと計測テスト）を変えずに済むよう引数だけ残している。
+ * [currentDate]は今日の日付を流すFlow。日付が変わったら集計範囲と「今日」の表示を作り直す。テストでは差し替える。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordsViewModel(
     private val wakeRecordRepository: WakeRecordRepository,
-    private val alarmRepository: AlarmRepository,
+    @Suppress("UNUSED_PARAMETER") alarmRepository: AlarmRepository,
+    currentDate: Flow<LocalDate> = currentDateFlow(),
 ) : ViewModel() {
 
     private val selectedPeriod = MutableStateFlow(RecordsPeriod.THIS_WEEK)
 
-    val uiState: StateFlow<RecordsUiState> = selectedPeriod
-        .flatMapLatest { period ->
-            val today = LocalDate.now()
-            val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-            val sunday = monday.plusDays(6)
-
-            val (from, to) = when (period) {
-                RecordsPeriod.THIS_WEEK -> monday to sunday
-                RecordsPeriod.LAST_30_DAYS -> today.minusDays(29) to today
-            }
-
-            // 比べる直前の同じ長さの期間（今週なら先週の月〜日、直近30日ならその前の30日間）
-            val (previousFrom, previousTo) = when (period) {
-                RecordsPeriod.THIS_WEEK -> monday.minusWeeks(1) to sunday.minusWeeks(1)
-                RecordsPeriod.LAST_30_DAYS -> today.minusDays(59) to today.minusDays(30)
-            }
-
-            // 週のグラフ用セッション（今週分）と、現在期間のセッションを両方監視する
-            val currentSessionsFlow = wakeRecordRepository.observeSessionsBetween(from, to)
-            val weekSessionsFlow = if (period == RecordsPeriod.THIS_WEEK) {
-                currentSessionsFlow
-            } else {
-                wakeRecordRepository.observeSessionsBetween(monday, sunday)
-            }
-            // 前の期間との平均起床回数の差を計算するために前の期間のセッションを読み出すFlow
-            val previousSessionsFlow = wakeRecordRepository.observeSessionsBetween(previousFrom, previousTo)
-
-            combine(
-                currentSessionsFlow,
-                weekSessionsFlow,
-                previousSessionsFlow,
-                alarmRepository.observeAll(),
-            ) { sessions, weekSessions, previousSessions, schedules ->
-                buildUiState(period, today, monday, sunday, sessions, weekSessions, previousSessions, schedules)
-            }
-        }
+    val uiState: StateFlow<RecordsUiState> = combine(selectedPeriod, currentDate) { period, today -> period to today }
+        .flatMapLatest { (period, today) -> observeUiState(period, today) }
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
@@ -140,153 +104,62 @@ class RecordsViewModel(
     }
 
     /**
+     * 選んだ期間と今日の日付から、必要な3つの期間のセッションを監視してUIStateを流す。
+     * 3つは、選んだ期間、週グラフ用の今週、平均起床回数の差を出すための前の期間。
+     */
+    private fun observeUiState(period: RecordsPeriod, today: LocalDate): Flow<RecordsUiState> {
+        val range = periodRange(period, today)
+        val week = weekOf(today)
+        val previousRange = previousPeriodRange(period, today)
+
+        val currentSessionsFlow = wakeRecordRepository.observeSessionsBetween(range.from, range.to)
+        // 今週を選んでいるときは、選んだ期間と週グラフの範囲が同じなので同じFlowを使う
+        val weekSessionsFlow = if (period == RecordsPeriod.THIS_WEEK) {
+            currentSessionsFlow
+        } else {
+            wakeRecordRepository.observeSessionsBetween(week.from, week.to)
+        }
+        val previousSessionsFlow = wakeRecordRepository.observeSessionsBetween(previousRange.from, previousRange.to)
+
+        return combine(
+            currentSessionsFlow,
+            weekSessionsFlow,
+            previousSessionsFlow,
+        ) { sessions, weekSessions, previousSessions ->
+            buildUiState(period, today, week, sessions, weekSessions, previousSessions)
+        }
+    }
+
+    /**
      * 取得したセッションデータからUIStateを組み立てる。
-     * domain集計関数を呼び出し、現在と過去の期間の指標差分、週棒グラフ、1日ごとの一覧行を整形する。
+     * 現在と前の期間の平均の差、週棒グラフ、1日ごとの一覧行をまとめる。
      */
     private fun buildUiState(
         period: RecordsPeriod,
         today: LocalDate,
-        monday: LocalDate,
-        sunday: LocalDate,
+        week: DateRange,
         sessions: List<SessionRecord>,
         weekSessions: List<SessionRecord>,
         previousSessions: List<SessionRecord>,
-        schedules: List<AlarmSchedule>,
     ): RecordsUiState {
-        // 指標の算出はdomain関数を使用
         val averages = wakeRecordRepository.calculateAverages(sessions)
         val previousAverages = wakeRecordRepository.calculateAverages(previousSessions)
-        val currentAvgOccurrence = averages?.averageOccurrence
-        val previousAvgOccurrence = previousAverages?.averageOccurrence
 
-        /**
-         * 現在の期間の平均起床回数と直前の同じ長さの期間の平均起床回数の差。
-         * 継続による起床傾向の変化（改善または悪化）を把握するために計算する。
-         * 3大指標カードの3つ目の値としてUIへ渡す。どちらかの期間に実績がない場合は null。
-         */
-        val averageOccurrenceDiff = if (currentAvgOccurrence != null && previousAvgOccurrence != null) {
-            currentAvgOccurrence - previousAvgOccurrence
+        // どちらかの期間に起床の実績が無ければ、差は出さない
+        val averageOccurrenceDiff = if (averages != null && previousAverages != null) {
+            averages.averageOccurrence - previousAverages.averageOccurrence
         } else {
             null
         }
-
-        // 週の日付範囲テキスト ("09.07 – 09.13")
-        val monthDayFormatter = DateTimeFormatter.ofPattern("MM.dd", Locale.getDefault())
-        val weekDateRangeText = "${monday.format(monthDayFormatter)} – ${sunday.format(monthDayFormatter)}"
-
-        // 週の棒グラフデータ作成（月曜から日曜の7本）
-        val dayLabels = listOf("月", "火", "水", "木", "金", "土", "日")
-        val weekSessionsByDate = weekSessions.associateBy { it.sessionStart }
-
-        val weeklyBars = (0L..6L).map { dayOffset ->
-            val date = monday.plusDays(dayOffset)
-            val dayLabel = dayLabels[dayOffset.toInt()]
-            val session = weekSessionsByDate[date]
-            val occurrence = session?.let { wakeOccurrence(it) }
-
-            when {
-                date.isBefore(today) -> {
-                    if (occurrence != null) {
-                        WeeklyBarUiModel(
-                            dayOfWeekText = dayLabel,
-                            valueText = occurrence.toString(),
-                            heightRatio = (occurrence / 12f).coerceIn(0.05f, 1f),
-                            isDone = true,
-                            isToday = false,
-                            isFuture = false,
-                            isWarningColor = occurrence >= 9,
-                        )
-                    } else {
-                        // 記録なしの過去日
-                        WeeklyBarUiModel(
-                            dayOfWeekText = dayLabel,
-                            valueText = "",
-                            heightRatio = 0.02f,
-                            isDone = false,
-                            isToday = false,
-                            isFuture = true,
-                            isWarningColor = false,
-                        )
-                    }
-                }
-                date == today -> {
-                    if (occurrence != null) {
-                        WeeklyBarUiModel(
-                            dayOfWeekText = dayLabel,
-                            valueText = occurrence.toString(),
-                            heightRatio = (occurrence / 12f).coerceIn(0.05f, 1f),
-                            isDone = true,
-                            isToday = true,
-                            isFuture = false,
-                            isWarningColor = occurrence >= 9,
-                        )
-                    } else {
-                        // 今日でまだ実績がない（点線表示）
-                        WeeklyBarUiModel(
-                            dayOfWeekText = dayLabel,
-                            valueText = "…",
-                            heightRatio = 0.3f, // 26dp相当
-                            isDone = false,
-                            isToday = true,
-                            isFuture = false,
-                            isWarningColor = false,
-                        )
-                    }
-                }
-                else -> {
-                    // 未来の日
-                    WeeklyBarUiModel(
-                        dayOfWeekText = dayLabel,
-                        valueText = "",
-                        heightRatio = 0.02f, // 2dp細線
-                        isDone = false,
-                        isToday = false,
-                        isFuture = true,
-                        isWarningColor = false,
-                    )
-                }
-            }
-        }
-
-        // 1日ごとの一覧データ（日付降順）
-        val dateFormatter = DateTimeFormatter.ofPattern("MM.dd E", Locale.JAPANESE)
-        val dailyRows = sessions
-            .sortedByDescending { it.sessionStart }
-            .map { session ->
-                val occ = wakeOccurrence(session)
-                val dur = wakeDurationMinutes(session)
-
-                val occurrenceText = if (occ != null) {
-                    "${occ}回目"
-                } else if (session.rings.isNotEmpty()) {
-                    "放置"
-                } else {
-                    "—"
-                }
-
-                val durationText = if (dur != null) {
-                    "${dur}分"
-                } else {
-                    "—"
-                }
-
-                DailyRowUiModel(
-                    dateText = session.sessionStart.format(dateFormatter),
-                    occurrenceText = occurrenceText,
-                    durationText = durationText,
-                    isWarningOccurrence = (occ ?: 0) >= 9,
-                    isOngoing = false,
-                )
-            }
 
         return RecordsUiState(
             selectedPeriod = period,
             averageOccurrence = averages?.averageOccurrence,
             averageDurationMinutes = averages?.averageDurationMinutes,
             averageOccurrenceDiff = averageOccurrenceDiff,
-            weekDateRangeText = weekDateRangeText,
-            weeklyBars = weeklyBars,
-            dailyRows = dailyRows,
+            weekDateRangeText = weekRangeText(week),
+            weeklyBars = buildWeeklyBars(week, today, weekSessions),
+            dailyRows = buildDailyRows(sessions),
             isEmpty = sessions.isEmpty(),
         )
     }

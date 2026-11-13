@@ -1,6 +1,7 @@
 package com.marutyan.termalarm.data
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -11,11 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 /**
  * アプリ唯一のRoomデータベース。アラーム、タイマー、ストップウォッチ、アプリ全体の設定の状態を持つ。
  *
- * 未公開のため、既存データを引き継ぐ移行処理は書かず、version 1から作り直している。
- * 既存の開発端末に古いversionのデータベースが残っていてもversion不整合でクラッシュしないよう、
- * ファイル名を alarm_schedule.db から termalarm.db へ変更した。
- * fallbackToDestructiveMigration は、公開後にマイグレーションを書き忘れた際に利用者のデータを黙って消してしまうため使わない。
- * スキーマを変えるたびに、1つずつマイグレーションを足していく。
+ * ファイル名を alarm_schedule.db から termalarm.db へ変えた時点で version 1 から数え直しており、
+ * 開発端末に残った古いファイルとはversionの不整合が起きない。
+ * それ以降はスキーマを変えるたびに、既存データを引き継ぐマイグレーションを1つずつ足している（今は[MIGRATION_1_2]）。
+ * fallbackToDestructiveMigration は、マイグレーションを書き忘れた際に利用者のデータを黙って消してしまうため使わない。
  *
  * exportSchema = true にして app/schemas/ のJSONをコミットしている。次にスキーマを変えるときは、
  * 直前のバージョンのJSONと比べてMigrationを書く。
@@ -45,6 +45,9 @@ abstract class AlarmDatabase : RoomDatabase() {
     companion object {
         // データベースのファイル名。置き場所を移すときにも使うため、ここを唯一の出どころにする
         private const val DATABASE_NAME = "termalarm.db"
+
+        // Logcatで置き場所の移動の失敗を見分けるためのタグ
+        private const val TAG = "AlarmDatabase"
 
         @Volatile
         private var instance: AlarmDatabase? = null
@@ -81,7 +84,9 @@ abstract class AlarmDatabase : RoomDatabase() {
          *
          * 以前の版が通常のストレージへ作ったファイルは、ここへ一度だけ移す。
          * 移動はファイルを開く前でないとできないため、接続を作る直前に行う。
-         * 既に移動済み、または元のファイルが無ければ何も起きない。
+         * 既に移動済み、または元のファイルが無ければ何も起きない（moveDatabaseFromはtrueを返す）。
+         * 移動に失敗した場合は、端末保護ストレージに空のデータベースが作られ、元のデータは通常のストレージに残る。
+         * 起動は止めず、原因を追えるようにログだけ残す。
          *
          * ロック解除に紐づく暗号化の保護からは外れるが、置くのはアラームの時刻と設定であり、
          * 鳴らないほうが実害が大きいと判断した。
@@ -89,7 +94,9 @@ abstract class AlarmDatabase : RoomDatabase() {
         private fun storageContext(context: Context): Context {
             val appContext = context.applicationContext
             val deviceContext = appContext.createDeviceProtectedStorageContext()
-            deviceContext.moveDatabaseFrom(appContext, DATABASE_NAME)
+            if (!deviceContext.moveDatabaseFrom(appContext, DATABASE_NAME)) {
+                Log.w(TAG, "通常のストレージから端末保護ストレージへデータベースを移せなかった: $DATABASE_NAME")
+            }
             return deviceContext
         }
     }
