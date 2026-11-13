@@ -43,16 +43,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.marutyan.termalarm.R
-import com.marutyan.termalarm.domain.ACCELEROMETER_GAME_TYPES
 import com.marutyan.termalarm.domain.GameType
 import com.marutyan.termalarm.domain.canToggleGame
+import com.marutyan.termalarm.domain.isGameAvailableOnDevice
 import com.marutyan.termalarm.ui.theme.HeadlineStyle
 import com.marutyan.termalarm.ui.theme.customColors
 
 /**
  * 出題するミニゲーム一覧画面に表示する各項目の定義情報。
  * GameType、表示名リソース、短い説明リソースを保持する。
- * センサーが要るかどうかはdomainの[ACCELEROMETER_GAME_TYPES]だけで決め、ここには重ねて持たない。
+ * この端末で選べるかどうかはdomainの[isGameAvailableOnDevice]だけで決め、ここには重ねて持たない。
  */
 private data class GameListItemInfo(
     val type: GameType,
@@ -147,7 +147,7 @@ fun GameListScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 GAME_ITEMS.forEachIndexed { index, item ->
-                    val isSensorAvailable = item.type !in ACCELEROMETER_GAME_TYPES || hasShakeSensor
+                    val isSensorAvailable = isGameAvailableOnDevice(item.type, hasShakeSensor)
                     // 出題できる最後の1つは外させない。押しても何も変えず、見た目もそのままにする
                     val canToggle = canToggleGame(enabledGames, item.type, hasShakeSensor)
 

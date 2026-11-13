@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
-import com.marutyan.termalarm.alarm.AlarmSchedulerStore
 import com.marutyan.termalarm.data.AlarmDatabase
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.SettingsRepository
@@ -47,7 +46,7 @@ internal fun createTestRepository(): Pair<AlarmDatabase, AlarmRepository> {
     return db to AlarmRepository(db.alarmDao())
 }
 
-// 予約の窓口(AlarmSchedulerStore)やSkipGameViewModelが要求するContext。ApplicationContextで足りる
+// SkipGameViewModelやタイマー・ストップウォッチのViewModelが要求するContext。ApplicationContextで足りる
 internal fun testAppContext(): Context = InstrumentationRegistry.getInstrumentation().targetContext
 
 /**
@@ -106,7 +105,8 @@ internal fun defaultTestSchedule(
 // 本物のTermAlarmNavHostと同様に、HomeScreenの上にAlarmEditScreen（ModalBottomSheet）を重ねる。
 @Composable
 internal fun ListEditHost(repository: AlarmRepository) {
-    val context = testAppContext()
+    // 保存はテストのインメモリDBへ通し、端末に本物の予約を残さない
+    val scheduleStore = remember(repository) { TestScheduleStore(repository) }
     var editingAlarmId by remember { mutableStateOf<Long?>(null) }
     var isAddingTerm by remember { mutableStateOf(false) }
     // 開くたびに変わる番号。本物の画面(TermAlarmNavHost)が閉じたときにViewModelを捨てるのと同じく、使い回さないために要る。
@@ -114,7 +114,7 @@ internal fun ListEditHost(repository: AlarmRepository) {
     var editOpenId by remember { mutableIntStateOf(0) }
     var termEndAlarmId by remember { mutableStateOf<Long?>(null) }
 
-    val homeViewModel = remember { HomeViewModel(repository, AlarmSchedulerStore(testAppContext())) }
+    val homeViewModel = remember { HomeViewModel(repository, scheduleStore) }
     val terms by homeViewModel.terms.collectAsState(initial = emptyList())
     HomeScreen(
         viewModel = homeViewModel,
@@ -127,7 +127,7 @@ internal fun ListEditHost(repository: AlarmRepository) {
         val targetId = if (isAddingTerm) null else editingAlarmId
         AlarmEditScreen(
             viewModel = remember(targetId, editOpenId) {
-                AlarmEditViewModel(repository, AlarmSchedulerStore(context), targetId)
+                AlarmEditViewModel(repository, scheduleStore, targetId)
             },
             onClose = {
                 isAddingTerm = false

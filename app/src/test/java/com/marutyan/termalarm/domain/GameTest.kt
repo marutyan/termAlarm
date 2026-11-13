@@ -193,6 +193,15 @@ class GameTest {
     }
 
     @Test
+    fun `センサーの無い端末では振ると歩くだけを選べない`() {
+        assertFalse(isGameAvailableOnDevice(GameType.SHAKE_DEVICE, hasAccelerometer = false))
+        assertFalse(isGameAvailableOnDevice(GameType.WALK, hasAccelerometer = false))
+        assertTrue(isGameAvailableOnDevice(GameType.ARITHMETIC, hasAccelerometer = false))
+        assertTrue(isGameAvailableOnDevice(GameType.SHAKE_DEVICE, hasAccelerometer = true))
+        assertTrue(isGameAvailableOnDevice(GameType.WALK, hasAccelerometer = true))
+    }
+
+    @Test
     fun `センサーの無い端末では振ると歩くを切り替えられない`() {
         val enabled = setOf(GameType.ARITHMETIC, GameType.SHAKE_DEVICE)
         assertFalse(canToggleGame(enabled, GameType.SHAKE_DEVICE, hasAccelerometer = false))

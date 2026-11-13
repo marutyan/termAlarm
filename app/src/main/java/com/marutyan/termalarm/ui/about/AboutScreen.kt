@@ -91,11 +91,20 @@ fun AboutScreen(onBack: () -> Unit) {
             )
         },
     ) { padding ->
+        // ライセンス全文は読み込みに時間がかかる。読み終わる前に描くと中身が短く、回転の後に戻した
+        // スクロール位置が先頭へ丸められてしまうため、3つとも読み終わるまでスクロールする部分を描かない
+        val scrollState = rememberScrollState()
+        val gplLicenseText = rememberRawResourceText(R.raw.gpl_3_0)
+        val apacheLicenseText = rememberRawResourceText(R.raw.apache_license_2_0)
+        val fontLicenseText = rememberRawResourceText(R.raw.font_license)
+        if (gplLicenseText == null || apacheLicenseText == null || fontLicenseText == null) {
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
             // セクション1: TermAlarm (GPL-3.0)
@@ -115,7 +124,6 @@ fun AboutScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            val gplLicenseText = rememberRawResourceText(R.raw.gpl_3_0)
             LicenseBodyText(text = gplLicenseText)
 
             // セクション2: Apache License 2.0
@@ -123,7 +131,6 @@ fun AboutScreen(onBack: () -> Unit) {
                 text = stringResource(R.string.about_section_apache_license),
                 modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
             )
-            val apacheLicenseText = rememberRawResourceText(R.raw.apache_license_2_0)
             LicenseBodyText(text = apacheLicenseText)
 
             // セクション3: IBM Plex Mono
@@ -131,7 +138,6 @@ fun AboutScreen(onBack: () -> Unit) {
                 text = stringResource(R.string.about_section_font_license),
                 modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
             )
-            val fontLicenseText = rememberRawResourceText(R.raw.font_license)
             LicenseBodyText(text = fontLicenseText)
 
             // セクション4: 依存ライブラリの一覧
@@ -220,12 +226,12 @@ private fun LicenseBodyText(
 /**
  * rawリソースからテキスト全文を読み込んで保持するComposable関数。
  * 本文をコードへ埋め込まずリソースファイルを唯一の出どころとすることで、ライセンス文書の単一情報源を保つために用いる。
- * ライセンス全文は長く、描画中にメインスレッドで読むと画面が引っかかるため、IOスレッドで読む。読み終わるまでは空文字を返す。
+ * ライセンス全文は長く、描画中にメインスレッドで読むと画面が引っかかるため、IOスレッドで読む。読み終わるまではnullを返す。
  */
 @Composable
-private fun rememberRawResourceText(resId: Int): String {
+private fun rememberRawResourceText(resId: Int): String? {
     val resources = LocalResources.current
-    val text by produceState(initialValue = "", resources, resId) {
+    val text by produceState<String?>(initialValue = null, resources, resId) {
         value = withContext(Dispatchers.IO) {
             resources.openRawResource(resId)
                 .bufferedReader()
