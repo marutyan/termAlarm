@@ -14,6 +14,13 @@ import java.time.ZonedDateTime
 const val ACTION_WIDGET_REFRESH = "com.marutyan.termalarm.widget.action.WIDGET_REFRESH"
 
 /**
+ * 描き直しはせず、次の描き直しの予約だけをやり直すAction。
+ * システムの定期更新でGlanceが描き直した後に、予約だけを足すために TermAlarmWidgetReceiver から送る。
+ * 明示的なIntentでだけ送るため、マニフェストの受け付ける一覧には載せない。
+ */
+internal const val ACTION_WIDGET_RESCHEDULE = "com.marutyan.termalarm.widget.action.WIDGET_RESCHEDULE"
+
+/**
  * 以前の版が使っていた Action 名。更新後に残った旧予約を取り消すためと、
  * 取り消し前に発火した旧予約を WidgetUpdateReceiver で新 Action と同じ経路へ乗せるためだけに保持する。
  */
@@ -99,7 +106,7 @@ object WidgetUpdateScheduler {
         cancelLegacyTick(context, alarmManager)
 
         val now = ZonedDateTime.now()
-        val nextAlarm = nextWidgetAlarmTrigger(context, now)
+        val nextAlarm = loadNextWidgetAlarmTrigger(context, now)
         val triggerAtMillis = calculateNextRefreshEpochMillis(now, nextAlarm)
         val pendingIntent = refreshPendingIntent(context)
 
