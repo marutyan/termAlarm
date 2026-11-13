@@ -24,4 +24,6 @@ data class TimerState(
     val anchorElapsedRealtime: Long, // remainingMillisAtAnchorを記録した時点のSystemClock.elapsedRealtime()。RUNNINGのときだけ意味を持つ
     val anchorWallClockMillis: Long, // 同時刻のSystem.currentTimeMillis()。再起動でelapsedRealtimeがリセットされた場合の復元にだけ使う
     val runState: TimerRunState,
+    // 延長する前の元の設定時間(ミリ秒)。作るときはtotalMillisと同じ値になり、copyでは引き継がれる
+    val originalTotalMillis: Long = totalMillis,
 )

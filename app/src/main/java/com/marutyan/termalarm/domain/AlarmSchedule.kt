@@ -20,5 +20,6 @@ data class AlarmSchedule(
     val challenge: ChallengeLevel = ChallengeLevel.EASY, // 解除チャレンジの強さ
     val wakeCheck: Boolean = false, // ターム終了後に二度寝チェックを行うか。既定false
     val skippedSessionStart: LocalDate? = null, // 「タームを終了」で終了させたセッションの開始日
+    val pendingWakeCheckAt: Long? = null, // 予約中の二度寝チェックの時刻（epoch milli）。予約が無ければnull。保存はAlarmRepository.setPendingWakeCheckだけが行い、update()では書き換わらない
 )
 

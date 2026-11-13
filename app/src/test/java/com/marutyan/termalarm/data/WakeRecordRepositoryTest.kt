@@ -212,4 +212,36 @@ class WakeRecordRepositoryTest {
         val ring = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first().single().rings.single()
         assertEquals(StopMethod.TAP, ring.stopMethod)
     }
+
+    /**
+     * 二度寝チェックの鳴動かどうかが保存と読み出しで保たれ、指定しなければ通常の回として残ることを検証する。
+     */
+    @Test
+    fun `二度寝チェックの印が保存して読み直しても保たれ既定は通常の回になること`() = runTest {
+        val repository = WakeRecordRepository(FakeRingRecordDao())
+        val sessionDate = LocalDate.of(2026, 9, 13)
+        val lastRing = ZonedDateTime.of(sessionDate, java.time.LocalTime.of(7, 0), TOKYO)
+        val wakeCheck = lastRing.plusMinutes(5)
+
+        repository.record(
+            alarmId = 1L,
+            sessionStart = sessionDate.toEpochDay(),
+            scheduledAt = lastRing.toInstant().toEpochMilli(),
+            stoppedAt = lastRing.toInstant().toEpochMilli(),
+            stopMethod = StopMethod.TAP.name,
+            occurrenceIndex = 0,
+        )
+        repository.record(
+            alarmId = 1L,
+            sessionStart = sessionDate.toEpochDay(),
+            scheduledAt = wakeCheck.toInstant().toEpochMilli(),
+            stoppedAt = wakeCheck.toInstant().toEpochMilli(),
+            stopMethod = StopMethod.TAP.name,
+            occurrenceIndex = 1,
+            isWakeCheck = true,
+        )
+
+        val rings = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first().single().rings
+        assertEquals(listOf(false, true), rings.map { it.isWakeCheck })
+    }
 }

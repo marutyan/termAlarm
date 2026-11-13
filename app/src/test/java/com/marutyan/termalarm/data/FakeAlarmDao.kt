@@ -32,4 +32,8 @@ class FakeAlarmDao : AlarmDao {
     override suspend fun setEnabled(id: Long, enabled: Boolean) {
         state.value = state.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
     }
+
+    override suspend fun setPendingWakeCheck(id: Long, atMillis: Long?) {
+        state.value = state.value.map { if (it.id == id) it.copy(pendingWakeCheckAt = atMillis) else it }
+    }
 }

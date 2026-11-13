@@ -19,6 +19,7 @@ class WakeRecordRepository(private val ringRecordDao: RingRecordDao) {
     /**
      * 鳴動1回分の実績を保存する。
      * 鳴動停止時または自動消音時に呼び出し、起床傾向集計の元データを蓄積するために用いる。
+     * isWakeCheckは二度寝チェックの鳴動ならtrueにする。
      */
     suspend fun record(
         alarmId: Long,
@@ -27,6 +28,7 @@ class WakeRecordRepository(private val ringRecordDao: RingRecordDao) {
         stoppedAt: Long?,
         stopMethod: String,
         occurrenceIndex: Int,
+        isWakeCheck: Boolean = false,
     ): Long {
         val entity = RingRecordEntity(
             alarmId = alarmId,
@@ -35,6 +37,7 @@ class WakeRecordRepository(private val ringRecordDao: RingRecordDao) {
             stoppedAt = stoppedAt,
             stopMethod = stopMethod,
             occurrenceIndex = occurrenceIndex,
+            isWakeCheck = isWakeCheck,
         )
         return ringRecordDao.insert(entity)
     }
@@ -109,5 +112,6 @@ class WakeRecordRepository(private val ringRecordDao: RingRecordDao) {
             stoppedAt = entity.stoppedAt?.let { Instant.ofEpochMilli(it).atZone(zoneId) },
             stopMethod = stopMethodFromStored(entity.stopMethod),
             occurrenceIndex = entity.occurrenceIndex,
+            isWakeCheck = entity.isWakeCheck,
         )
 }
