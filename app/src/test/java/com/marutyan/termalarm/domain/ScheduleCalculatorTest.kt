@@ -57,11 +57,7 @@ class ScheduleCalculatorTest {
     @Test
     fun `spanが割り切れない場合は最後の鳴動がendMinutesより前になる`() {
         // 7:00-9:00(span=120分)を7分間隔にすると 120/7+1=18回。最後は 7:00+17*7分=8:59 で、
-        // 9:00そのものは鳴らない（次の8:59+7分=9:06は範囲外）。
-        // ※ docs/SPEC.md本文の記載例は「最後は8:57」だが、SPECが定義する計算式
-        //   (span/intervalMinutes+1、occurrenceはstart+k*interval)通りに計算すると8:59になり、
-        //   本文中の具体例の数値そのものがこの式と矛盾している（8:57は7分刻みの倍数ではない）。
-        //   計算式を共通契約として優先し、本文の例の数値は誤りとみなして実装・テストした。
+        // 9:00そのものは鳴らない（次の8:59+7分=9:06は範囲外）。docs/SPEC.md「JVM単体テスト」の例と同じ
         val s = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60, startIntervalMinutes = 7)
         assertEquals(18, occurrenceCount(s))
 
@@ -126,6 +122,25 @@ class ScheduleCalculatorTest {
             nextTrigger(s, afterLast),
         )
         assertTrue(isOneShotSessionFinished(s, afterLast))
+    }
+
+    @Test
+    fun `日をまたぐ曜日なしタームは翌日の最後の回を過ぎてから鳴り終わったと判定される`() {
+        // 23:00-01:00・30分間隔（全5回: 23:00,23:30,00:00,00:30,01:00）。月曜の夜に始まるセッション
+        val monday = LocalDate.of(2024, 1, 1)
+        val tuesday = monday.plusDays(1)
+        val s = schedule(startMinutes = 23 * 60, endMinutes = 60, startIntervalMinutes = 30)
+
+        // 日付が変わった後も、同じセッションの回が残っている間は鳴り終わっていない
+        val at2330 = ZonedDateTime.of(monday, java.time.LocalTime.of(23, 30), TOKYO)
+        assertFalse(isOneShotSessionFinished(s, at2330))
+        val at0030 = ZonedDateTime.of(tuesday, java.time.LocalTime.of(0, 30), TOKYO)
+        assertFalse(isOneShotSessionFinished(s, at0030))
+
+        // 最後の回(火曜1:00)が鳴ったら、次は火曜23:00の別のセッションなので鳴り終わっている
+        val at0100 = ZonedDateTime.of(tuesday, java.time.LocalTime.of(1, 0), TOKYO)
+        assertEquals(ZonedDateTime.of(tuesday, java.time.LocalTime.of(23, 0), TOKYO), nextTrigger(s, at0100))
+        assertTrue(isOneShotSessionFinished(s, at0100))
     }
 
     @Test

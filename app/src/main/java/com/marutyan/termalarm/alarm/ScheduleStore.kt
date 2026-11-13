@@ -23,7 +23,10 @@ interface ScheduleStore {
     /** タームの内容を保存し、予約もそれに合わせる。 */
     suspend fun update(schedule: AlarmSchedule)
 
-    /** 今日のタームを終了し、予約を片付ける。曜日を指定していないタームはオフにする。 */
+    /**
+     * atが属するセッションを終了し、予約を入れ直す。そのセッションの二度寝チェックも行わない。
+     * 曜日を指定していないタームで、もう鳴る回が無ければオフにする。
+     */
     suspend fun endSession(id: Long, at: ZonedDateTime)
 }
 

@@ -109,6 +109,7 @@
             ロック解除前に届くLOCKED_BOOT_COMPLETEDも受ける。データベースを端末保護ストレージ
             (device protected storage)へ置いたため、解除前でも読めて予約を戻せる。
             解除後にはBOOT_COMPLETEDも届くが、同じ内容を計算し直すだけなので重ねて受けて構わない。
+            API 31/32で正確なアラームの権限を許可し直したときにも、消えた予約を戻すために受ける。
             鳴動までの経路(AlarmTriggerReceiver / RingingService / RingingActivity)も
             directBootAware="true"にしてある。1つでも欠けると、解除前は予約が発火しても鳴らない。
         -->
@@ -123,6 +124,7 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.LOCALE_CHANGED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 

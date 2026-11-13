@@ -75,6 +75,37 @@ class OneShotTermTest {
     }
 
     @Test
+    fun `途中でタームを終了させたら今日のぶんを飛ばしてオフになる`() {
+        val ended = scheduleAfterSessionEnd(oneShot(), at = at(19, 0), now = at(19, 0))
+        assertEquals(at(19, 0).toLocalDate(), ended.skippedSessionStart)
+        assertFalse(ended.enabled)
+    }
+
+    @Test
+    fun `曜日を指定したタームを終了させてもオンのまま来週に鳴る`() {
+        val weekly = oneShot().copy(repeatDays = setOf(DayOfWeek.MONDAY))
+        val ended = scheduleAfterSessionEnd(weekly, at = at(19, 0), now = at(19, 0))
+        assertEquals(at(19, 0).toLocalDate(), ended.skippedSessionStart)
+        assertTrue(ended.enabled)
+        // 2026-09-14は月曜。翌週の月曜に鳴る
+        assertEquals(at(18, 55).plusDays(7), nextTrigger(ended, at(19, 0)))
+    }
+
+    @Test
+    fun `終了させるセッションはatで決まり、オフにするかはnowで決まる`() {
+        // 開始前の18:00に、まだ始まっていない今日のぶんを終了させる。今日のぶんを飛ばすので、
+        // 18:00の時点で次に鳴るのは翌日。曜日なしタームはもう鳴る回が無くオフになる
+        val ended = scheduleAfterSessionEnd(oneShot(), at = at(18, 0), now = at(18, 0))
+        assertEquals(at(18, 0).toLocalDate(), ended.skippedSessionStart)
+        assertFalse(ended.enabled)
+
+        // 前日のセッションを指すatを渡しても、今日のぶんが残っていればオンのまま
+        val endedYesterday = scheduleAfterSessionEnd(oneShot(), at = at(19, 0).minusDays(1), now = at(18, 0))
+        assertEquals(at(19, 0).minusDays(1).toLocalDate(), endedYesterday.skippedSessionStart)
+        assertTrue(endedYesterday.enabled)
+    }
+
+    @Test
     fun `曜日を指定したタームは勝手にオフにならない`() {
         val weekly = oneShot().copy(repeatDays = setOf(DayOfWeek.MONDAY))
         assertFalse(isOneShotSessionFinished(weekly, at(19, 30)))

@@ -10,7 +10,7 @@ import android.provider.Settings
 /**
  * 正確なアラーム権限（Android 12以降のcanScheduleExactAlarms）の確認と、設定画面への誘導を行う。
  * setAlarmClock()はこの権限が無いとSecurityExceptionになるため、予約前に必ず確認する。
- * 権限を要求するUI自体は担当Dのui層が持つため、ここでは判定と遷移用Intentの生成だけを提供する。
+ * 権限を求める画面はui層が持つため、ここでは判定と遷移用Intentの生成だけを提供する。
  */
 object ExactAlarmPermission {
 
