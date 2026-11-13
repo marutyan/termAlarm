@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.marutyan.termalarm.alarm.AlarmSchedulerStore
+import com.marutyan.termalarm.alarm.RingingService
 import com.marutyan.termalarm.alarm.ScheduleStore
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.Repositories
@@ -16,6 +17,7 @@ import com.marutyan.termalarm.data.SettingsRepository
 import com.marutyan.termalarm.domain.AppSettings
 import com.marutyan.termalarm.domain.GameQuestion
 import com.marutyan.termalarm.domain.GameType
+import com.marutyan.termalarm.domain.StopMethod
 import com.marutyan.termalarm.domain.challengeQuestionCount
 import com.marutyan.termalarm.domain.generateGameQuestion
 import com.marutyan.termalarm.domain.judgeGameAnswer
@@ -209,6 +211,8 @@ class SkipGameViewModel(
                     if (isTermEndScenario) {
                         // 保存と予約の入れ直し、曜日なしタームのオフまでを1か所へ任せる
                         scheduleStore?.endSession(alarmId, ZonedDateTime.now())
+                        // 鳴動画面の「タームを終了」から来たときは、まだ鳴っている。ミッションに正解したので、正解として止める
+                        appContext?.let { RingingService.stopTermIfRinging(it, alarmId, StopMethod.CHALLENGE) }
                     }
                     uiState = uiState.copy(isSuccess = true, justFailed = false)
                 }

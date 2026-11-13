@@ -202,7 +202,6 @@ fun TermAlarmNavHost(
                         if (targetSchedule != null) {
                             TermEndDialog(
                                 schedule = targetSchedule,
-                                repository = repository,
                                 now = ZonedDateTime.now(),
                                 onDismiss = { termEndAlarmId = null },
                                 onStartChallenge = { challengeAlarmId ->

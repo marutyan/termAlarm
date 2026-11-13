@@ -37,7 +37,6 @@ import com.marutyan.termalarm.alarm.RingingActivity
 import com.marutyan.termalarm.alarm.RingingService
 import com.marutyan.termalarm.domain.StopMethod
 import com.marutyan.termalarm.R
-import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.remainingOccurrenceCount
 import com.marutyan.termalarm.ui.alarmedit.TermEndIcon
@@ -57,7 +56,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun TermEndDialog(
     schedule: AlarmSchedule,
-    repository: AlarmRepository,
     now: ZonedDateTime,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,

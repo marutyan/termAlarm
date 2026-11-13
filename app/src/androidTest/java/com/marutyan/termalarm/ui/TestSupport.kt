@@ -141,7 +141,6 @@ internal fun ListEditHost(repository: AlarmRepository) {
         if (targetSchedule != null) {
             com.marutyan.termalarm.ui.termend.TermEndDialog(
                 schedule = targetSchedule,
-                repository = repository,
                 now = java.time.ZonedDateTime.now(),
                 onDismiss = { termEndAlarmId = null },
             )

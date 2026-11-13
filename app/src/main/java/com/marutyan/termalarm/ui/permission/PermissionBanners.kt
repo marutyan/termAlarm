@@ -36,6 +36,7 @@ import com.marutyan.termalarm.alarm.AlarmScheduler
 import com.marutyan.termalarm.alarm.ExactAlarmPermission
 import com.marutyan.termalarm.alarm.FullScreenIntentPermission
 import com.marutyan.termalarm.alarm.NotificationPermission
+import com.marutyan.termalarm.alarm.isRingingChannelUsable
 import kotlinx.coroutines.launch
 
 /** 通知権限の設定状態を永続化するためのSharedPreferences名 */
@@ -64,14 +65,15 @@ fun setNotificationPermissionRequested(context: Context) {
 }
 
 /**
- * アプリの通知が出せるか。実行時権限(POST_NOTIFICATIONS)に加え、端末の設定でアプリの通知全体が切られていないかも見る。
- * 権限を許可したあとに設定から通知を切られると、権限だけを見ていては気づけないため。
- *
- * 鳴動用のチャンネルだけを切った場合の判定は、そのチャンネルのIDが鳴動のサービスの中に閉じているため、ここではまだ見ていない。
+ * アプリの通知が出せるか。実行時権限(POST_NOTIFICATIONS)に加え、端末の設定でアプリの通知全体と
+ * 鳴動用のチャンネルが切られていないかも見る。
+ * 権限を許可したあとに設定から通知を切られると、権限だけを見ていては気づけない。
+ * 鳴動用のチャンネルが切られると、鳴動画面も停止の操作も出なくなるため、ここで知らせる。
  */
 private fun areNotificationsAllowed(context: Context): Boolean =
     NotificationPermission.isGranted(context) &&
-        NotificationManagerCompat.from(context).areNotificationsEnabled()
+        NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+        isRingingChannelUsable(context)
 
 /**
  * 通知が出せない場合にホーム画面上部で案内するバナー。
