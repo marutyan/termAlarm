@@ -1,10 +1,14 @@
 package com.marutyan.termalarm.ui.records
 
+import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.SessionRecord
+import com.marutyan.termalarm.domain.isSessionOngoing
 import com.marutyan.termalarm.domain.wakeDurationMinutes
 import com.marutyan.termalarm.domain.wakeOccurrence
+import com.marutyan.termalarm.ui.common.formatClockMinutes
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
@@ -18,14 +22,71 @@ private const val BAR_FULL_OCCURRENCE = 12f
 // 起床記録がある日の棒の最低の高さ比率。回数が少なくても棒が見えるようにする
 private const val DONE_BAR_MIN_RATIO = 0.05f
 
-// 記録が無い日（過去で記録なし、または未来）の細線の高さ比率。2dp相当
+// 記録が無い日（鳴らなかった過去の日、または未来）の細線の高さ比率。2dp相当
 private const val EMPTY_BAR_RATIO = 0.02f
 
 // 今日でまだ記録が無い日の点線の高さ比率。26dp相当
 private const val TODAY_PENDING_BAR_RATIO = 0.3f
 
+// 起床とみなせなかった（最後の回を放置した）セッションの表記。週グラフの棒と日別一覧で同じ言葉を使う
+private const val ABANDONED_TEXT = "放置"
+
+// 範囲がまだ終わっていないセッションの日別一覧での表記
+private const val ONGOING_TEXT = "進行中"
+
+// 記録や値が無いことを表す表記
+private const val NO_VALUE_TEXT = "—"
+
 // 週グラフの曜日ラベル。週は月曜始まり
 private val DAY_LABELS = listOf("月", "火", "水", "木", "金", "土", "日")
+
+/**
+ * セッションの判定に使う、セッションの外から来る情報。
+ * schedulesByIdはタームのIDから設定を引く表、nowは現在時刻、clockPatternは時刻の書式。
+ */
+internal data class SessionContext(
+    val schedulesById: Map<Long, AlarmSchedule>,
+    val now: ZonedDateTime,
+    val clockPattern: String,
+)
+
+/**
+ * 1つのセッションに、画面で使う判定を添えたもの。
+ * isOngoingは範囲がまだ終わっていないか、termNameは一覧に出すタームの名前（タームが削除されていればnull）。
+ */
+internal data class SessionEntry(
+    val session: SessionRecord,
+    val isOngoing: Boolean,
+    val termName: String?,
+)
+
+/**
+ * セッションごとに、そのタームの設定から進行中かとタームの名前を求めて添える。
+ */
+internal fun toSessionEntries(sessions: List<SessionRecord>, context: SessionContext): List<SessionEntry> =
+    sessions.map { session ->
+        val schedule = context.schedulesById[session.alarmId]
+        SessionEntry(
+            session = session,
+            isOngoing = isSessionOngoing(session, schedule, context.now),
+            termName = schedule?.let { termName(it, context.clockPattern) },
+        )
+    }
+
+/**
+ * 平均と前の期間との差の母数にするセッションを返す。範囲がまだ終わっていないセッションは結果が決まっていないので除く。
+ * 同じ日に複数のタームがあれば、それぞれを1件として数える。
+ */
+internal fun finishedSessions(entries: List<SessionEntry>): List<SessionRecord> =
+    entries.filterNot { it.isOngoing }.map { it.session }
+
+/**
+ * 一覧に出すタームの名前を返す。ラベルが空でなければラベル、空なら「7:00 – 9:00」のような時刻の範囲にする。
+ */
+internal fun termName(schedule: AlarmSchedule, clockPattern: String): String =
+    schedule.label.ifBlank {
+        "${formatClockMinutes(schedule.startMinutes, clockPattern)} – ${formatClockMinutes(schedule.endMinutes, clockPattern)}"
+    }
 
 /**
  * 集計に使う日付の範囲（両端を含む）。
@@ -73,34 +134,49 @@ internal fun isWarningOccurrence(occurrence: Int?): Boolean =
 
 /**
  * 週グラフの7本（月曜〜日曜）の棒を作る。
- * 日付ごとのセッションはassociateByで1件に絞っているため、同じ日に複数のタームがあると後のものだけが残る。
+ * 同じ日に複数のタームがあれば、範囲の開始が最も早いタームのセッションを出す。
  */
 internal fun buildWeeklyBars(
     week: DateRange,
     today: LocalDate,
-    weekSessions: List<SessionRecord>,
+    weekEntries: List<SessionEntry>,
 ): List<WeeklyBarUiModel> {
-    val sessionsByDate = weekSessions.associateBy { it.sessionStart }
+    val entryByDate = weekEntries
+        .groupBy { it.session.sessionStart }
+        .mapValues { (_, entries) -> entries.minBy { it.session.rangeStartAt } }
     return DAY_LABELS.mapIndexed { dayOffset, dayLabel ->
         val date = week.from.plusDays(dayOffset.toLong())
-        val occurrence = sessionsByDate[date]?.let { wakeOccurrence(it) }
-        weeklyBar(dayLabel, date, today, occurrence)
+        weeklyBar(dayLabel, date, today, entryByDate[date])
     }
 }
 
 /**
- * 1日分の棒を作る。今日までに起床記録がある日は回数の棒、今日で記録が無ければ点線、
- * それ以外（記録の無い過去の日と未来の日）は細線にする。
+ * 1日分の棒を作る。
+ * 未来の日と鳴らなかった過去の日は細線、今日でまだ記録が無い日と範囲が終わっていない日は点線の「…」、
+ * 起床した日は回数の棒、鳴ったのに起床とみなせなかった日は警告色の「放置」の棒にする。
  */
 private fun weeklyBar(
     dayLabel: String,
     date: LocalDate,
     today: LocalDate,
-    occurrence: Int?,
+    entry: SessionEntry?,
 ): WeeklyBarUiModel {
     val isToday = date == today
+    val occurrence = entry?.session?.let { wakeOccurrence(it) }
     return when {
-        occurrence != null && !date.isAfter(today) -> WeeklyBarUiModel(
+        date.isAfter(today) -> emptyBar(dayLabel, isFuture = true)
+        entry == null && !isToday -> emptyBar(dayLabel, isFuture = false)
+        // 日をまたぐタームでは、前日に始まったセッションがまだ進行中のことがある。その棒は今日でなくても「…」を出す
+        entry == null || entry.isOngoing -> WeeklyBarUiModel(
+            dayOfWeekText = dayLabel,
+            valueText = "…",
+            heightRatio = TODAY_PENDING_BAR_RATIO,
+            isDone = false,
+            isToday = isToday,
+            isFuture = false,
+            isWarningColor = false,
+        )
+        occurrence != null -> WeeklyBarUiModel(
             dayOfWeekText = dayLabel,
             valueText = occurrence.toString(),
             heightRatio = (occurrence / BAR_FULL_OCCURRENCE).coerceIn(DONE_BAR_MIN_RATIO, 1f),
@@ -109,53 +185,71 @@ private fun weeklyBar(
             isFuture = false,
             isWarningColor = isWarningOccurrence(occurrence),
         )
-        isToday -> WeeklyBarUiModel(
-            dayOfWeekText = dayLabel,
-            valueText = "…",
-            heightRatio = TODAY_PENDING_BAR_RATIO,
-            isDone = false,
-            isToday = true,
-            isFuture = false,
-            isWarningColor = false,
-        )
-        // 記録の無い過去の日も、未来の日と同じ細線で描く
+        // 鳴ったのに起床とみなせなかった日。起きられなかった日として、いちばん悪い値と同じ最大の高さで描く
         else -> WeeklyBarUiModel(
             dayOfWeekText = dayLabel,
-            valueText = "",
-            heightRatio = EMPTY_BAR_RATIO,
-            isDone = false,
-            isToday = false,
-            isFuture = true,
-            isWarningColor = false,
+            valueText = ABANDONED_TEXT,
+            heightRatio = 1f,
+            isDone = true,
+            isToday = isToday,
+            isFuture = false,
+            isWarningColor = true,
         )
     }
 }
 
 /**
- * 日別一覧の行を、開始日の新しい順に作る。
+ * 記録の無い日の細線の棒を作る。isFutureで未来の日か、鳴らなかった過去の日かを分ける。
  */
-internal fun buildDailyRows(sessions: List<SessionRecord>): List<DailyRowUiModel> {
+private fun emptyBar(dayLabel: String, isFuture: Boolean): WeeklyBarUiModel = WeeklyBarUiModel(
+    dayOfWeekText = dayLabel,
+    valueText = "",
+    heightRatio = EMPTY_BAR_RATIO,
+    isDone = false,
+    isToday = false,
+    isFuture = isFuture,
+    isWarningColor = false,
+)
+
+/**
+ * 日別一覧の行を、開始日の新しい順に作る。同じ日の中では範囲の開始が早いタームを先に置く。
+ */
+internal fun buildDailyRows(entries: List<SessionEntry>): List<DailyRowUiModel> {
     val dateFormatter = DateTimeFormatter.ofPattern("MM.dd E", Locale.JAPANESE)
-    return sessions
-        .sortedByDescending { it.sessionStart }
+    return entries
+        .sortedWith(compareByDescending<SessionEntry> { it.session.sessionStart }.thenBy { it.session.rangeStartAt })
         .map { dailyRow(it, dateFormatter) }
 }
 
 /**
- * 1セッション分の行を作る。起床とみなした回が無く鳴動の記録だけある日は「放置」と出す。
+ * 1セッション分の行を作る。範囲がまだ終わっていなければ「進行中」、
+ * 起床とみなした回が無く鳴動の記録だけある日は「放置」と出す。
  */
-private fun dailyRow(session: SessionRecord, dateFormatter: DateTimeFormatter): DailyRowUiModel {
+private fun dailyRow(entry: SessionEntry, dateFormatter: DateTimeFormatter): DailyRowUiModel {
+    val session = entry.session
+    val dateText = session.sessionStart.format(dateFormatter)
+    if (entry.isOngoing) {
+        return DailyRowUiModel(
+            dateText = dateText,
+            termName = entry.termName,
+            occurrenceText = ONGOING_TEXT,
+            durationText = NO_VALUE_TEXT,
+            isWarningOccurrence = false,
+            isOngoing = true,
+        )
+    }
     val occurrence = wakeOccurrence(session)
     val duration = wakeDurationMinutes(session)
     val occurrenceText = when {
         occurrence != null -> "${occurrence}回目"
-        session.rings.isNotEmpty() -> "放置"
-        else -> "—"
+        session.rings.isNotEmpty() -> ABANDONED_TEXT
+        else -> NO_VALUE_TEXT
     }
     return DailyRowUiModel(
-        dateText = session.sessionStart.format(dateFormatter),
+        dateText = dateText,
+        termName = entry.termName,
         occurrenceText = occurrenceText,
-        durationText = duration?.let { "${it}分" } ?: "—",
+        durationText = duration?.let { "${it}分" } ?: NO_VALUE_TEXT,
         isWarningOccurrence = isWarningOccurrence(occurrence),
         isOngoing = false,
     )

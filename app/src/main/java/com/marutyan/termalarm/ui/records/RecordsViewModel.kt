@@ -5,16 +5,19 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.WakeRecordRepository
-import com.marutyan.termalarm.domain.SessionRecord
+import com.marutyan.termalarm.ui.common.clockTimePattern
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
+import java.time.ZonedDateTime
 
 /**
  * 記録画面で表示対象とする集計期間の種別。
@@ -28,6 +31,7 @@ enum class RecordsPeriod {
 /**
  * 週の棒グラフで1日分の描画状態を表すUIモデル。
  * 曜日名、棒の高さ比率(0..1)、表示数値、完了・今日・未来の状態種別を保持する。
+ * isDoneはその日の結果が決まって塗りつぶしの棒で描く日を表し、起床した日と、鳴ったのに全部放置した日の両方でtrueになる。
  */
 data class WeeklyBarUiModel(
     val dayOfWeekText: String,
@@ -41,10 +45,12 @@ data class WeeklyBarUiModel(
 
 /**
  * 1日ごとの実績一覧行を表すUIモデル。
- * 日付、起床回数、所要時間および強調色フラグを保持する。
+ * 日付、タームの名前、起床回数、所要時間および強調色フラグを保持する。
+ * 同じ日に複数のタームがあればタームごとに1行になるため、termNameで見分ける。タームが削除されていればnull。
  */
 data class DailyRowUiModel(
     val dateText: String,
+    val termName: String?,
     val occurrenceText: String,
     val durationText: String,
     val isWarningOccurrence: Boolean,
@@ -73,19 +79,24 @@ data class RecordsUiState(
 
 /**
  * 記録画面のビジネスロジックと状態管理を担当するViewModel。
- * WakeRecordRepositoryからセッション記録を取得し、domainの集計関数を通じて指標やグラフデータを算出する。
+ * WakeRecordRepositoryからセッション記録を、AlarmRepositoryからタームの設定を取得し、指標やグラフデータを算出する。
  *
- * [alarmRepository]は今は使っていない。呼び出し側（画面の組み立てと計測テスト）を変えずに済むよう引数だけ残している。
- * [currentDate]は今日の日付を流すFlow。日付が変わったら集計範囲と「今日」の表示を作り直す。テストでは差し替える。
+ * [currentTime]は分ごとの現在時刻を流すFlow。日付が変わったら集計範囲と「今日」を、
+ * 範囲が終わったら「進行中」の表示を作り直す。[clockPattern]はタームの時刻の範囲を書く書式を返す。
+ * どちらもテストでは差し替える。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordsViewModel(
     private val wakeRecordRepository: WakeRecordRepository,
-    @Suppress("UNUSED_PARAMETER") alarmRepository: AlarmRepository,
-    currentDate: Flow<LocalDate> = currentDateFlow(),
+    private val alarmRepository: AlarmRepository,
+    private val currentTime: Flow<ZonedDateTime> = currentTimeFlow(),
+    private val clockPattern: () -> String = { clockTimePattern() },
 ) : ViewModel() {
 
     private val selectedPeriod = MutableStateFlow(RecordsPeriod.THIS_WEEK)
+
+    // 集計範囲は日付だけで決まるため、分ごとの時刻から日付が変わったときだけ流す
+    private val currentDate: Flow<LocalDate> = currentTime.map { it.toLocalDate() }.distinctUntilChanged()
 
     val uiState: StateFlow<RecordsUiState> = combine(selectedPeriod, currentDate) { period, today -> period to today }
         .flatMapLatest { (period, today) -> observeUiState(period, today) }
@@ -104,7 +115,7 @@ class RecordsViewModel(
     }
 
     /**
-     * 選んだ期間と今日の日付から、必要な3つの期間のセッションを監視してUIStateを流す。
+     * 選んだ期間と今日の日付から、必要な3つの期間のセッションとタームの設定を監視してUIStateを流す。
      * 3つは、選んだ期間、週グラフ用の今週、平均起床回数の差を出すための前の期間。
      */
     private fun observeUiState(period: RecordsPeriod, today: LocalDate): Flow<RecordsUiState> {
@@ -125,25 +136,35 @@ class RecordsViewModel(
             currentSessionsFlow,
             weekSessionsFlow,
             previousSessionsFlow,
-        ) { sessions, weekSessions, previousSessions ->
-            buildUiState(period, today, week, sessions, weekSessions, previousSessions)
+            alarmRepository.observeAll(),
+            currentTime,
+        ) { sessions, weekSessions, previousSessions, schedules, now ->
+            val context = SessionContext(schedules.associateBy { it.id }, now, clockPattern())
+            buildUiState(
+                period = period,
+                today = today,
+                week = week,
+                entries = toSessionEntries(sessions, context),
+                weekEntries = toSessionEntries(weekSessions, context),
+                previousEntries = toSessionEntries(previousSessions, context),
+            )
         }
     }
 
     /**
-     * 取得したセッションデータからUIStateを組み立てる。
-     * 現在と前の期間の平均の差、週棒グラフ、1日ごとの一覧行をまとめる。
+     * 判定を添えたセッションからUIStateを組み立てる。
+     * 進行中のセッションを除いた平均と前の期間との差、週棒グラフ、1日ごとの一覧行をまとめる。
      */
     private fun buildUiState(
         period: RecordsPeriod,
         today: LocalDate,
         week: DateRange,
-        sessions: List<SessionRecord>,
-        weekSessions: List<SessionRecord>,
-        previousSessions: List<SessionRecord>,
+        entries: List<SessionEntry>,
+        weekEntries: List<SessionEntry>,
+        previousEntries: List<SessionEntry>,
     ): RecordsUiState {
-        val averages = wakeRecordRepository.calculateAverages(sessions)
-        val previousAverages = wakeRecordRepository.calculateAverages(previousSessions)
+        val averages = wakeRecordRepository.calculateAverages(finishedSessions(entries))
+        val previousAverages = wakeRecordRepository.calculateAverages(finishedSessions(previousEntries))
 
         // どちらかの期間に起床の実績が無ければ、差は出さない
         val averageOccurrenceDiff = if (averages != null && previousAverages != null) {
@@ -158,9 +179,9 @@ class RecordsViewModel(
             averageDurationMinutes = averages?.averageDurationMinutes,
             averageOccurrenceDiff = averageOccurrenceDiff,
             weekDateRangeText = weekRangeText(week),
-            weeklyBars = buildWeeklyBars(week, today, weekSessions),
-            dailyRows = buildDailyRows(sessions),
-            isEmpty = sessions.isEmpty(),
+            weeklyBars = buildWeeklyBars(week, today, weekEntries),
+            dailyRows = buildDailyRows(entries),
+            isEmpty = entries.isEmpty(),
         )
     }
 }

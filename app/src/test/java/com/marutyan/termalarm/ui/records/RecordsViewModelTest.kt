@@ -4,6 +4,7 @@ import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.FakeAlarmDao
 import com.marutyan.termalarm.data.FakeRingRecordDao
 import com.marutyan.termalarm.data.WakeRecordRepository
+import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.StopMethod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,24 +32,29 @@ import java.time.ZonedDateTime
 
 /**
  * RecordsViewModelの単体テスト。
- * 週グラフ、日別一覧、平均の差の今の表示を固定し、画面を開いたまま日付が変わったときに作り直されることを検証する。
+ * 週グラフ、日別一覧、平均と前の期間との差の表示と、進行中のセッション、同じ日の複数のターム、
+ * 画面を開いたまま日付や時刻が進んだときの作り直しを検証する。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordsViewModelTest {
 
-    private lateinit var wakeRecordRepository: WakeRecordRepository
-    private lateinit var currentDate: MutableStateFlow<LocalDate>
-    private lateinit var viewModel: RecordsViewModel
+    private val zone: ZoneId = ZoneId.systemDefault()
 
-    // 木曜日。今週は 09-07（月）〜09-13（日）、先週は 08-31〜09-06
-    private val thursday = LocalDate.of(2026, 9, 10)
+    // 金曜日。今週は 09-07（月）〜09-13（日）、先週は 08-31〜09-06
+    private val friday = LocalDate.of(2026, 9, 11)
+
+    private lateinit var wakeRecordRepository: WakeRecordRepository
+    private lateinit var alarmRepository: AlarmRepository
+    private lateinit var currentTime: MutableStateFlow<ZonedDateTime>
+    private lateinit var viewModel: RecordsViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         wakeRecordRepository = WakeRecordRepository(FakeRingRecordDao())
-        currentDate = MutableStateFlow(thursday)
-        viewModel = RecordsViewModel(wakeRecordRepository, AlarmRepository(FakeAlarmDao()), currentDate)
+        alarmRepository = AlarmRepository(FakeAlarmDao())
+        currentTime = MutableStateFlow(at(friday, 12, 0))
+        viewModel = RecordsViewModel(wakeRecordRepository, alarmRepository, currentTime) { "H:mm" }
     }
 
     @After
@@ -56,26 +62,48 @@ class RecordsViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private fun at(date: LocalDate, hour: Int, minute: Int): ZonedDateTime =
+        ZonedDateTime.of(date, LocalTime.of(hour, minute), zone)
+
     /**
-     * 07:00から5分おきに鳴ったセッションを1つ保存する。
-     * wakeIndexの回だけを鳴動の1分後に押して止め、それより前の回は放置したことにする。
-     * wakeIndexがnullなら、ringCount回すべて放置したことにする。
+     * startから5分おきに鳴ったセッションを1つ保存する。
+     * patternの1文字が1回分で、Tは鳴動の1分後に押して止めた回、Aは放置した回を表す。
      */
-    private suspend fun recordSession(date: LocalDate, wakeIndex: Int?, ringCount: Int = (wakeIndex ?: 0) + 1) {
-        val start = ZonedDateTime.of(date, LocalTime.of(7, 0), ZoneId.systemDefault())
-        for (index in 0 until ringCount) {
-            val scheduled = start.plusMinutes(5L * index)
-            val woke = index == wakeIndex
+    private suspend fun recordSession(
+        date: LocalDate,
+        pattern: String,
+        alarmId: Long = 1L,
+        start: LocalTime = LocalTime.of(7, 0),
+    ) {
+        val first = ZonedDateTime.of(date, start, zone)
+        pattern.forEachIndexed { index, mark ->
+            val scheduled = first.plusMinutes(5L * index)
+            val stopped = mark == 'T'
             wakeRecordRepository.record(
-                alarmId = 1L,
+                alarmId = alarmId,
                 sessionStart = date.toEpochDay(),
                 scheduledAt = scheduled.toInstant().toEpochMilli(),
-                stoppedAt = if (woke) scheduled.plusMinutes(1).toInstant().toEpochMilli() else null,
-                stopMethod = if (woke) StopMethod.TAP.name else StopMethod.AUTO_SILENCED.name,
+                stoppedAt = if (stopped) scheduled.plusMinutes(1).toInstant().toEpochMilli() else null,
+                stopMethod = if (stopped) StopMethod.TAP.name else StopMethod.AUTO_SILENCED.name,
                 occurrenceIndex = index,
             )
         }
     }
+
+    // 範囲とラベルだけを指定したタームを保存し、採番されたIDを返す
+    private suspend fun addTerm(startMinutes: Int, endMinutes: Int, label: String = ""): Long =
+        alarmRepository.add(
+            AlarmSchedule(
+                id = 0L,
+                startMinutes = startMinutes,
+                endMinutes = endMinutes,
+                startIntervalMinutes = 5,
+                endIntervalMinutes = 5,
+                repeatDays = emptySet(),
+                label = label,
+                enabled = true,
+            ),
+        )
 
     // uiStateを購読し続け、最新の値をすぐ読めるようにする。購読は即時に進むディスパッチャで動かす
     private fun TestScope.startCollecting() {
@@ -83,10 +111,11 @@ class RecordsViewModelTest {
     }
 
     @Test
-    fun `今週の棒は記録のある過去の日を回数で描き9回目以上を警告色にする`() = runTest {
-        recordSession(LocalDate.of(2026, 9, 7), wakeIndex = 8) // 月: 9回目
-        recordSession(LocalDate.of(2026, 9, 8), wakeIndex = 1) // 火: 2回目
-        recordSession(LocalDate.of(2026, 9, 9), wakeIndex = null, ringCount = 3) // 水: 全部放置
+    fun `今週の棒は起床した日を回数で、放置した日を警告色の放置で描き、鳴らなかった日と未来の日を分ける`() = runTest {
+        recordSession(LocalDate.of(2026, 9, 7), "AAAAAAAAT") // 月: 9回目
+        recordSession(LocalDate.of(2026, 9, 8), "AT") // 火: 2回目
+        recordSession(LocalDate.of(2026, 9, 9), "TA") // 水: 止めた後に放置したので起床なし
+        // 木: 鳴らなかった
         startCollecting()
 
         val state = viewModel.uiState.value
@@ -106,22 +135,31 @@ class RecordsViewModelTest {
         assertEquals(2f / 12f, tuesday.heightRatio, 0.0001f)
         assertFalse(tuesday.isWarningColor)
 
-        // 全部放置した過去の日は、未来の日と同じ細線
+        // 鳴ったのに起床とみなせなかった日は、警告色で最大の高さの「放置」
         val wednesday = bars[2]
-        assertEquals("", wednesday.valueText)
-        assertEquals(0.02f, wednesday.heightRatio, 0.0001f)
-        assertFalse(wednesday.isDone)
-        assertTrue(wednesday.isFuture)
+        assertEquals("放置", wednesday.valueText)
+        assertEquals(1f, wednesday.heightRatio, 0.0001f)
+        assertTrue(wednesday.isDone)
+        assertTrue(wednesday.isWarningColor)
+        assertFalse(wednesday.isFuture)
+
+        // 鳴らなかった過去の日は細線で、未来の日とは区別する
+        val thursday = bars[3]
+        assertEquals("", thursday.valueText)
+        assertEquals(0.02f, thursday.heightRatio, 0.0001f)
+        assertFalse(thursday.isDone)
+        assertFalse(thursday.isFuture)
+        assertFalse(thursday.isWarningColor)
 
         // 今日でまだ記録が無い日は点線
-        val today = bars[3]
+        val today = bars[4]
         assertEquals("…", today.valueText)
         assertEquals(0.3f, today.heightRatio, 0.0001f)
         assertTrue(today.isToday)
         assertFalse(today.isDone)
         assertFalse(today.isFuture)
 
-        for (future in bars.subList(4, 7)) {
+        for (future in bars.subList(5, 7)) {
             assertEquals("", future.valueText)
             assertEquals(0.02f, future.heightRatio, 0.0001f)
             assertTrue(future.isFuture)
@@ -131,9 +169,9 @@ class RecordsViewModelTest {
 
     @Test
     fun `日別一覧は新しい日から並び放置の日と9回目以上を見分ける`() = runTest {
-        recordSession(LocalDate.of(2026, 9, 7), wakeIndex = 8)
-        recordSession(LocalDate.of(2026, 9, 8), wakeIndex = 1)
-        recordSession(LocalDate.of(2026, 9, 9), wakeIndex = null, ringCount = 3)
+        recordSession(LocalDate.of(2026, 9, 7), "AAAAAAAAT")
+        recordSession(LocalDate.of(2026, 9, 8), "AT")
+        recordSession(LocalDate.of(2026, 9, 9), "TA")
         startCollecting()
 
         val rows = viewModel.uiState.value.dailyRows
@@ -143,14 +181,16 @@ class RecordsViewModelTest {
         assertEquals(listOf("—", "6分", "41分"), rows.map { it.durationText })
         assertEquals(listOf(false, false, true), rows.map { it.isWarningOccurrence })
         assertFalse(rows.any { it.isOngoing })
+        // タームが見つからない記録には名前を出さない
+        assertEquals(listOf(null, null, null), rows.map { it.termName })
     }
 
     @Test
     fun `平均と前の週との差は起床した日だけで求める`() = runTest {
-        recordSession(LocalDate.of(2026, 9, 7), wakeIndex = 8) // 9回目、41分
-        recordSession(LocalDate.of(2026, 9, 8), wakeIndex = 1) // 2回目、6分
-        recordSession(LocalDate.of(2026, 9, 9), wakeIndex = null, ringCount = 3) // 平均から除く
-        recordSession(LocalDate.of(2026, 9, 4), wakeIndex = 3) // 先週: 4回目
+        recordSession(LocalDate.of(2026, 9, 7), "AAAAAAAAT") // 9回目、41分
+        recordSession(LocalDate.of(2026, 9, 8), "AT") // 2回目、6分
+        recordSession(LocalDate.of(2026, 9, 9), "TA") // 起床なし。平均から除く
+        recordSession(LocalDate.of(2026, 9, 4), "AAAT") // 先週: 4回目
         startCollecting()
 
         val state = viewModel.uiState.value
@@ -162,7 +202,7 @@ class RecordsViewModelTest {
 
     @Test
     fun `前の期間に実績が無ければ差を出さない`() = runTest {
-        recordSession(LocalDate.of(2026, 9, 8), wakeIndex = 1)
+        recordSession(LocalDate.of(2026, 9, 8), "AT")
         startCollecting()
 
         val state = viewModel.uiState.value
@@ -172,28 +212,83 @@ class RecordsViewModelTest {
 
     @Test
     fun `直近30日では今日を含む30日分を集計し週の棒は今週のまま`() = runTest {
-        recordSession(LocalDate.of(2026, 8, 11), wakeIndex = 2) // 30日前。範囲の外で、前の30日の最終日
-        recordSession(LocalDate.of(2026, 8, 12), wakeIndex = 2) // 29日前。範囲の初日
-        recordSession(LocalDate.of(2026, 9, 8), wakeIndex = 1)
+        recordSession(LocalDate.of(2026, 8, 12), "AAT") // 30日前。範囲の外で、前の30日の最終日
+        recordSession(LocalDate.of(2026, 8, 13), "AAT") // 29日前。範囲の初日
+        recordSession(LocalDate.of(2026, 9, 8), "AT")
         startCollecting()
 
         viewModel.selectPeriod(RecordsPeriod.LAST_30_DAYS)
 
         val state = viewModel.uiState.value
         assertEquals(RecordsPeriod.LAST_30_DAYS, state.selectedPeriod)
-        assertEquals(listOf("09.08 火", "08.12 水"), state.dailyRows.map { it.dateText })
+        assertEquals(listOf("09.08 火", "08.13 木"), state.dailyRows.map { it.dateText })
         assertEquals("09.07 – 09.13", state.weekDateRangeText)
         assertEquals("2", state.weeklyBars[1].valueText)
-        // 前の30日（07-13〜08-11）には08-11の3回目がある。今の30日の平均は (3 + 2) / 2 = 2.5
+        // 前の30日（07-14〜08-12）には08-12の3回目がある。今の30日の平均は (3 + 2) / 2 = 2.5
         assertEquals(2.5, state.averageOccurrence!!, 0.0001)
         assertEquals(-0.5, state.averageOccurrenceDiff!!, 0.0001)
     }
 
     @Test
+    fun `範囲が終わっていないセッションは進行中と出し、平均から除き、終われば集計に入る`() = runTest {
+        val termId = addTerm(startMinutes = 7 * 60, endMinutes = 9 * 60)
+        recordSession(LocalDate.of(2026, 9, 7), "AAAT", alarmId = termId) // 月: 4回目
+        recordSession(friday, "AT", alarmId = termId) // 今日: 2回目まで鳴った
+        currentTime.value = at(friday, 8, 59)
+        startCollecting()
+
+        val during = viewModel.uiState.value
+        val ongoingRow = during.dailyRows.first()
+        assertEquals("09.11 金", ongoingRow.dateText)
+        assertTrue(ongoingRow.isOngoing)
+        assertEquals("進行中", ongoingRow.occurrenceText)
+        assertEquals("—", ongoingRow.durationText)
+        assertFalse(ongoingRow.isWarningOccurrence)
+        assertEquals("7:00 – 9:00", ongoingRow.termName)
+        // 今日の棒は結果が決まるまで点線
+        assertEquals("…", during.weeklyBars[4].valueText)
+        assertFalse(during.weeklyBars[4].isDone)
+        // 平均は月曜の4回目だけ
+        assertEquals(4.0, during.averageOccurrence!!, 0.0001)
+
+        currentTime.value = at(friday, 9, 0)
+
+        val after = viewModel.uiState.value
+        assertFalse(after.dailyRows.first().isOngoing)
+        assertEquals("2回目", after.dailyRows.first().occurrenceText)
+        assertEquals("2", after.weeklyBars[4].valueText)
+        assertTrue(after.weeklyBars[4].isDone)
+        assertEquals(3.0, after.averageOccurrence!!, 0.0001)
+    }
+
+    @Test
+    fun `同じ日の複数のタームは両方数え、棒は開始が早いタームを出し、一覧にタームの名前を出す`() = runTest {
+        val morningId = addTerm(startMinutes = 7 * 60, endMinutes = 9 * 60, label = "朝")
+        val earlyId = addTerm(startMinutes = 6 * 60, endMinutes = 6 * 60 + 30)
+        val tuesday = LocalDate.of(2026, 9, 8)
+        recordSession(tuesday, "AAAT", alarmId = morningId, start = LocalTime.of(7, 0)) // 4回目
+        recordSession(tuesday, "AT", alarmId = earlyId, start = LocalTime.of(6, 0)) // 2回目
+        recordSession(LocalDate.of(2026, 9, 9), "AAAAAAT", alarmId = 99L) // 削除されたターム: 7回目
+        startCollecting()
+
+        val state = viewModel.uiState.value
+        // 棒は範囲の開始が早い6:00のターム
+        assertEquals("2", state.weeklyBars[1].valueText)
+        // 平均は3つのセッションすべてが母数。(4 + 2 + 7) / 3
+        assertEquals(13.0 / 3.0, state.averageOccurrence!!, 0.0001)
+
+        val rows = state.dailyRows
+        assertEquals(listOf("09.09 水", "09.08 火", "09.08 火"), rows.map { it.dateText })
+        // 同じ日の中では開始が早いタームを先に置く。ラベルが空なら時刻の範囲、削除されたタームは名前なし
+        assertEquals(listOf(null, "6:00 – 6:30", "朝"), rows.map { it.termName })
+        assertEquals(listOf("7回目", "2回目", "4回目"), rows.map { it.occurrenceText })
+    }
+
+    @Test
     fun `画面を開いたまま日付が変わると今日と週の範囲を作り直す`() = runTest {
         val sunday = LocalDate.of(2026, 9, 13)
-        currentDate.value = sunday
-        recordSession(sunday, wakeIndex = 14) // 15回目。棒の高さは上限で止まる
+        currentTime.value = at(sunday, 12, 0)
+        recordSession(sunday, "AAAAAAAAAAAAAAT") // 15回目。棒の高さは上限で止まる
         startCollecting()
 
         val before = viewModel.uiState.value
@@ -204,7 +299,7 @@ class RecordsViewModelTest {
         assertEquals("15", sundayBar.valueText)
         assertEquals(1f, sundayBar.heightRatio, 0.0001f)
 
-        currentDate.value = sunday.plusDays(1)
+        currentTime.value = at(sunday.plusDays(1), 0, 0)
 
         val after = viewModel.uiState.value
         assertEquals("09.14 – 09.20", after.weekDateRangeText)
@@ -217,29 +312,28 @@ class RecordsViewModelTest {
     }
 
     @Test
-    fun `currentDateFlowは0時を越えたときだけ新しい日付を流す`() = runTest {
-        val start = ZonedDateTime.of(LocalDate.of(2026, 9, 13), LocalTime.of(23, 59), ZoneId.of("Asia/Tokyo"))
+    fun `currentTimeFlowは分が変わったときだけ秒を切り捨てた時刻を流す`() = runTest {
+        val start = ZonedDateTime.of(LocalDate.of(2026, 9, 13), LocalTime.of(23, 59, 30), ZoneId.of("Asia/Tokyo"))
         // 仮想時間の経過分だけ進む時刻
         val now = { start.plus(Duration.ofMillis(testScheduler.currentTime)) }
-        val emitted = mutableListOf<LocalDate>()
-        backgroundScope.launch { currentDateFlow(now).collect { emitted.add(it) } }
+        val emitted = mutableListOf<ZonedDateTime>()
+        backgroundScope.launch { currentTimeFlow(now).collect { emitted.add(it) } }
 
+        val minute2359 = start.withSecond(0)
         runCurrent()
-        assertEquals(listOf(LocalDate.of(2026, 9, 13)), emitted)
+        assertEquals(listOf(minute2359), emitted)
 
-        advanceTimeBy(59_999)
+        advanceTimeBy(29_999)
         runCurrent()
-        assertEquals(listOf(LocalDate.of(2026, 9, 13)), emitted)
+        assertEquals(listOf(minute2359), emitted)
 
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf(LocalDate.of(2026, 9, 13), LocalDate.of(2026, 9, 14)), emitted)
+        assertEquals(listOf(minute2359, minute2359.plusMinutes(1)), emitted)
+        assertEquals(LocalDate.of(2026, 9, 14), emitted.last().toLocalDate())
 
-        advanceTimeBy(Duration.ofDays(1).toMillis())
+        advanceTimeBy(60_000)
         runCurrent()
-        assertEquals(
-            listOf(LocalDate.of(2026, 9, 13), LocalDate.of(2026, 9, 14), LocalDate.of(2026, 9, 15)),
-            emitted,
-        )
+        assertEquals(listOf(minute2359, minute2359.plusMinutes(1), minute2359.plusMinutes(2)), emitted)
     }
 }

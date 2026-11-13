@@ -2,6 +2,9 @@ package com.marutyan.termalarm.domain
 
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
@@ -39,7 +42,8 @@ data class SessionRecord(
     val alarmId: Long, // どのタームの記録か。同じ日に複数のタームがあると、これが無いと見分けられない
     val sessionStart: LocalDate, // セッションの開始日
     val rangeStartAt: ZonedDateTime, // 範囲の開始時刻。記録した時点の事実であり、後から設定を変えても動かない
-    val rings: List<RingRecord>, // そのセッションの鳴動の記録。occurrenceIndex の昇順
+    val rings: List<RingRecord>, // そのセッションの通常の回の記録。occurrenceIndex の昇順。二度寝チェックは含めない
+    val wakeChecks: List<RingRecord> = emptyList(), // 二度寝チェックの記録。起床の集計には使わず、データとして残すだけ
 )
 
 /**
@@ -52,22 +56,47 @@ data class WakeAverages(
 )
 
 /**
- * そのセッションで「起床とみなした回」が何回目か（1始まり）を求める。
- * 最後に stoppedAt が入っている記録の occurrenceIndex に 1 を足した値を返す。1度も止めていない（全部 AUTO_SILENCED）なら null を返す。
+ * そのセッションで起床とみなした回の記録を返す。起床とみなせなければnullを返す。
+ * 最後の回を止めていればその回を起床とみなす。最後の回が放置（AUTO_SILENCED）なら、
+ * 途中で止めた回があっても起床なしとする。止めた後にまた寝ていたことになり、数字を良く見せないため（SPEC「数字を良く見せるための加工はしない」）。
  */
-fun wakeOccurrence(session: SessionRecord): Int? {
-    val lastDismissed = session.rings.lastOrNull { it.stoppedAt != null } ?: return null
-    return lastDismissed.occurrenceIndex + 1
-}
+private fun wakeRing(session: SessionRecord): RingRecord? =
+    session.rings.lastOrNull()?.takeIf { it.stopMethod != StopMethod.AUTO_SILENCED && it.stoppedAt != null }
+
+/**
+ * そのセッションで「起床とみなした回」が何回目か（1始まり）を求める。起床とみなせなければnullを返す。
+ */
+fun wakeOccurrence(session: SessionRecord): Int? =
+    wakeRing(session)?.let { it.occurrenceIndex + 1 }
 
 /**
  * 範囲の開始から起床までの所要分数（分単位）を求める。
- * rangeStartAt から「起床とみなした回」の stoppedAt までの分数を計算する。起床とみなした回が無ければ null を返す。
+ * rangeStartAt から「起床とみなした回」の stoppedAt までの分数を計算する。起床とみなせなければ null を返す。
  */
 fun wakeDurationMinutes(session: SessionRecord): Long? {
-    val lastDismissed = session.rings.lastOrNull { it.stoppedAt != null } ?: return null
-    val stoppedAt = lastDismissed.stoppedAt ?: return null
+    val stoppedAt = wakeRing(session)?.stoppedAt ?: return null
     return Duration.between(session.rangeStartAt, stoppedAt).toMinutes()
+}
+
+/**
+ * タームの設定から、開始日sessionStartのセッションの範囲が終わる時刻を求める。
+ * 終了時刻が開始時刻より前なら日をまたぐタームとして翌日の終了時刻にする（ScheduleCalculatorの日またぎの判定と同じ規則）。
+ */
+fun sessionRangeEndAt(schedule: AlarmSchedule, sessionStart: LocalDate, zone: ZoneId): ZonedDateTime {
+    val endDate = if (schedule.endMinutes < schedule.startMinutes) sessionStart.plusDays(1) else sessionStart
+    return LocalDateTime.of(endDate, LocalTime.MIDNIGHT)
+        .plusMinutes(schedule.endMinutes.toLong())
+        .atZone(zone)
+}
+
+/**
+ * そのセッションの範囲がnowの時点でまだ終わっていないかを返す。進行中のセッションは平均から除き、一覧では進行中と出す。
+ * scheduleはそのセッションのターム。タームが削除されて分からない（null）場合は、進行中ではないとみなす。
+ * 終了時刻はいまのタームの設定から求めるため、範囲を後から変えると判定もそれに従う。
+ */
+fun isSessionOngoing(session: SessionRecord, schedule: AlarmSchedule?, now: ZonedDateTime): Boolean {
+    if (schedule == null) return false
+    return now.isBefore(sessionRangeEndAt(schedule, session.sessionStart, now.zone))
 }
 
 /**
@@ -83,7 +112,8 @@ fun autoSilencedRatio(sessions: List<SessionRecord>): Double {
 
 /**
  * 複数セッションについて「起床とみなした回」の平均と「所要分数」の平均を求める。
- * 起床とみなした回が無いセッション（全部 AUTO_SILENCED など）は平均から除く。対象が1件も無ければ null を返す。
+ * 起床とみなした回が無いセッション（最後の回を放置した日など）は平均から除く。対象が1件も無ければ null を返す。
+ * 進行中のセッションを除くのは呼び出し側の役目とする。
  */
 fun averageWakeMetrics(sessions: List<SessionRecord>): WakeAverages? {
     val occurrences = mutableListOf<Int>()
