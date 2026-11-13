@@ -125,6 +125,18 @@ class TimerNotificationTest {
     }
 
     @Test
+    fun 通知の延長の後に停止すると延長前の長さへ戻る() = runBlocking {
+        val id = repository.add(runningTimer("延長", 600_000L))
+        TimerActions.extendOneMinute(context, id)
+        assertEquals("延長で設定時間が1分増えること", 660_000L, repository.getById(id)?.totalMillis)
+
+        TimerActions.stop(context, id)
+        val stopped = repository.getById(id)!!
+        assertEquals("停止すると延長前の10分へ戻ること", 600_000L, stopped.totalMillis)
+        assertEquals(600_000L, stopped.remainingMillisAtAnchor)
+    }
+
+    @Test
     fun 通知の一時停止で止まり残り時間が保たれる() = runBlocking {
         val id = repository.add(runningTimer("止める", 600_000L))
         TimerActions.pause(context, id)
