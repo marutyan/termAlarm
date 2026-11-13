@@ -53,14 +53,14 @@ fun resetStopwatch(nowElapsedRealtime: Long, nowWallClockMillis: Long): Stopwatc
 
 /**
  * 端末再起動の直後、保存されていたRUNNINGの状態を新しいelapsedRealtimeへ再アンカーする。
- * elapsedMillis()自身も再起動を検知して壁時計へ切り替えるが、その結果を保存し直さないままだと
- * 壁時計基準の計算が続き、時計の変更の影響を受ける。起動のたびに一度だけ現在時刻へ張り直すことで、
- * 以降は再びelapsedRealtime基準の計測に戻す（タイマー機能のrebaseTimerAfterRebootと同じ考え方）。
+ * 再起動したと分かっている呼び出し側（起動完了の受け口）だけが呼び、基準からの経過を壁時計の差分で測る
+ * （理由はタイマー機能のrebaseTimerAfterRebootと同じ）。時計が戻されて差分が負になったら0として扱う。
  */
 fun rebaseStopwatchAfterReboot(state: StopwatchState, nowElapsedRealtime: Long, nowWallClockMillis: Long): StopwatchState {
     if (state.runState != StopwatchRunState.RUNNING) return state
+    val elapsedSinceAnchor = (nowWallClockMillis - state.anchorWallClockMillis).coerceAtLeast(0L)
     return state.copy(
-        accumulatedMillis = elapsedMillis(state, nowElapsedRealtime, nowWallClockMillis),
+        accumulatedMillis = state.accumulatedMillis + elapsedSinceAnchor,
         anchorElapsedRealtime = nowElapsedRealtime,
         anchorWallClockMillis = nowWallClockMillis,
     )

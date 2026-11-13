@@ -73,13 +73,15 @@ class StopwatchForegroundService : Service() {
      * 既に動いているときも呼ぶ。最初は経過時間を読む前なので0で出し、以降は直前の通知を使う。
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         ServiceCompat.startForeground(
             this,
             STOPWATCH_FOREGROUND_NOTIFICATION_ID,
             lastNotification ?: buildNotification(0L),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
+        // 番号はstartForeground()の後で更新する。先に更新すると、見回りがこの番号で自分を止め、
+        // startForeground()を呼ぶ前にサービスが消えて落ちることがある
+        latestStartId = startId
         return START_NOT_STICKY
     }
 

@@ -104,11 +104,13 @@ class TimerForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         // startForegroundService()からは数秒以内にstartForeground()を呼ぶ必要がある。
         // 中身を作るにはDBを読むため、待っていると間に合わないことがある。
         // 最初だけ中身の無い通知で立ち、2回目からは直前の通知で立つ（毎回空にすると通知が一瞬消えて見える）
         tryStartForeground(lastNotification ?: TimerNotifications.buildStarting(this), foregroundType)
+        // 番号はstartForeground()の後で更新する。先に更新すると、見回りがこの番号で自分を止め、
+        // startForeground()を呼ぶ前にサービスが消えて落ちることがある
+        latestStartId = startId
         // 予約で起こされたときは、受け口のwakeLockがここまでしか守らない。
         // DBの読み込みと音の用意が終わるまで眠らないよう、最初の見回りの間だけ自分で持つ
         val wakeLock = getSystemService(PowerManager::class.java)

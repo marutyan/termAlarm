@@ -16,7 +16,7 @@ class TimerRepository(private val dao: TimerDao) {
 
     suspend fun getById(id: Long): TimerState? = dao.getById(id)?.toDomain()
 
-    // 端末再起動直後に再アンカーする対象(動作中のタイマー)を取得する。TimerActions.rebaseAfterRebootから使う
+    // 端末再起動直後に再アンカーする対象(動作中のタイマー)を取得する。TimerActions.restoreAfterRestartから使う
     suspend fun getAllRunningOnce(): List<TimerState> =
         dao.getAllInState(TimerRunState.RUNNING.name).map { it.toDomain() }
 
