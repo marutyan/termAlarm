@@ -214,10 +214,10 @@ class WakeRecordRepositoryTest {
     }
 
     /**
-     * 二度寝チェックの鳴動かどうかが保存と読み出しで保たれ、指定しなければ通常の回として残ることを検証する。
+     * 二度寝チェックの鳴動が通常の回と分けて読み出され、印を指定しなかった回は通常の回として残ることを検証する。
      */
     @Test
-    fun `二度寝チェックの印が保存して読み直しても保たれ既定は通常の回になること`() = runTest {
+    fun `二度寝チェックの記録は通常の回と分けて読み出されること`() = runTest {
         val repository = WakeRecordRepository(FakeRingRecordDao())
         val sessionDate = LocalDate.of(2026, 9, 13)
         val lastRing = ZonedDateTime.of(sessionDate, java.time.LocalTime.of(7, 0), TOKYO)
@@ -237,11 +237,16 @@ class WakeRecordRepositoryTest {
             scheduledAt = wakeCheck.toInstant().toEpochMilli(),
             stoppedAt = wakeCheck.toInstant().toEpochMilli(),
             stopMethod = StopMethod.TAP.name,
-            occurrenceIndex = 1,
+            // 二度寝チェックには、最後の回と同じ回数が入る
+            occurrenceIndex = 0,
             isWakeCheck = true,
         )
 
-        val rings = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first().single().rings
-        assertEquals(listOf(false, true), rings.map { it.isWakeCheck })
+        // 二度寝チェックは通常の回の一覧から外し、別に残す。起床の集計に混ざらないようにするため
+        val session = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first().single()
+        assertEquals(listOf(lastRing), session.rings.map { it.scheduledAt })
+        assertEquals(listOf(false), session.rings.map { it.isWakeCheck })
+        assertEquals(listOf(wakeCheck), session.wakeChecks.map { it.scheduledAt })
+        assertEquals(listOf(true), session.wakeChecks.map { it.isWakeCheck })
     }
 }

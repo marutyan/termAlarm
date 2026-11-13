@@ -73,22 +73,25 @@ class WakeRecordRepository(private val ringRecordDao: RingRecordDao) {
     ): List<SessionRecord> =
         entities
             .groupBy { it.alarmId to it.sessionStart }
-            .map { (key, records) -> toSessionRecord(key.first, key.second, records, zoneId) }
+            .mapNotNull { (key, records) -> toSessionRecord(key.first, key.second, records, zoneId) }
             .sortedWith(compareBy({ it.sessionStart }, { it.rangeStartAt }))
 
     /**
      * 1つのセッション（同じタームと開始日）に属する鳴動記録をSessionRecordへまとめる。
-     * recordsはgroupByで作るため、必ず1件以上ある。
+     * 二度寝チェックの記録は通常の回と分け、起床の集計に混ざらないようにする。
+     * 通常の回が1件も無い（二度寝チェックだけが残っている）場合は、集計できないためnullを返す。
      */
     private fun toSessionRecord(
         alarmId: Long,
         sessionStartEpochDay: Long,
         records: List<RingRecordEntity>,
         zoneId: ZoneId,
-    ): SessionRecord {
-        val rings = records
+    ): SessionRecord? {
+        val (wakeChecks, rings) = records
             .sortedBy { it.occurrenceIndex }
             .map { toRingRecord(it, zoneId) }
+            .partition { it.isWakeCheck }
+        if (rings.isEmpty()) return null
 
         // 範囲の開始時刻は、記録された1回目の鳴動時刻とする。タームの1回目は範囲の開始ちょうどに鳴る。
         // いまのタームの設定から計算していたときは、開始時刻を後から変えると
@@ -100,6 +103,7 @@ class WakeRecordRepository(private val ringRecordDao: RingRecordDao) {
             sessionStart = LocalDate.ofEpochDay(sessionStartEpochDay),
             rangeStartAt = rings.first().scheduledAt,
             rings = rings,
+            wakeChecks = wakeChecks,
         )
     }
 
