@@ -160,13 +160,11 @@ private data class InitialWidgetConfig(
  * Glanceの状態管理機構からPreferencesを取得して各設定項目へ変換し、失敗時は既定値へと安全にフォールバックする役割を持つ。
  */
 private suspend fun loadWidgetConfig(context: Context, appWidgetId: Int): InitialWidgetConfig {
-    val prefs = try {
+    // 読み取りに失敗した場合は記録を残し、空のPreferencesから既定値を導出して初期化を続ける
+    val prefs = runLoggingFailure("ウィジェットの設定の読み取り") {
         val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
         getAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId)
-    } catch (e: Exception) {
-        // 設定の読み取りに失敗した場合は空のPreferencesから既定値を導出し、既定値の設定で初期化を続行する
-        emptyPreferences()
-    }
+    } ?: emptyPreferences()
     return InitialWidgetConfig(
         backgroundStyle = widgetBackgroundStyle(prefs),
         timeColor = widgetTimeColor(prefs),

@@ -98,12 +98,19 @@ fun playableGameTypes(enabled: Set<GameType>, hasAccelerometer: Boolean): Set<Ga
     if (hasAccelerometer) enabled else enabled - ACCELEROMETER_GAME_TYPES
 
 /**
+ * その種類をこの端末で選べるかを返す。加速度センサーが無い（または使えない）端末では、振ると歩くを選べない。
+ * 設定画面の見た目（薄くするか）と切り替えの可否で、同じ規則を使うために置く。
+ */
+fun isGameAvailableOnDevice(game: GameType, hasAccelerometer: Boolean): Boolean =
+    hasAccelerometer || game !in ACCELEROMETER_GAME_TYPES
+
+/**
  * 設定画面でgameの有効・無効を切り替えてよいかを返す。
  * 外した結果、この端末で出題できる種類が0になる操作だけを拒む。
  * センサーが無い端末では、出題できない種類は切り替えの対象にしない。
  */
 fun canToggleGame(enabled: Set<GameType>, game: GameType, hasAccelerometer: Boolean): Boolean {
-    if (!hasAccelerometer && game in ACCELEROMETER_GAME_TYPES) return false
+    if (!isGameAvailableOnDevice(game, hasAccelerometer)) return false
     if (game !in enabled) return true
     return playableGameTypes(enabled - game, hasAccelerometer).isNotEmpty()
 }

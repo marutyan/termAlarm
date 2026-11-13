@@ -119,18 +119,38 @@ class WidgetLayoutTest {
     }
 
     @Test
-    fun `時刻と月日は描ける幅からはみ出さない`() {
-        // 実機で測った横幅比を真の値として、解いた文字の大きさが幅に収まることを確かめる
+    fun `時刻と月日と次の鳴動は割り当てた幅からはみ出さない`() {
+        // 実機で測った横幅比を真の値として、解いた文字の大きさが幅に収まることを確かめる。
+        // 横並びでは左の列(描ける幅の58%)に時刻を、右の列(残りから列の間の10dpを引いた幅)に月日と次の鳴動を置く。
+        // 縦並びではどの行も描ける幅全体を使う
+        val timeColumnShare = 0.58f
+        val columnSpacingDp = 10f
         for (fontStyle in WidgetFontStyle.entries) {
             for (width in 40..640 step 40) {
                 for (height in 40..480 step 40) {
                     val layout = computeWidgetLayout(width.toFloat(), height.toFloat(), fontStyle, hasNextRing = true)
+                    // 影のずれ1dpも描ける幅から除かれる
                     val drawableWidth = width - layout.paddingDp * 2f - 1f
-                    val message = "$fontStyle ${width}x$height"
+                    val timeWidth: Float
+                    val secondaryWidth: Float
+                    if (layout.isHorizontal) {
+                        timeWidth = drawableWidth * timeColumnShare
+                        secondaryWidth = drawableWidth - timeWidth - columnSpacingDp
+                    } else {
+                        timeWidth = drawableWidth
+                        secondaryWidth = drawableWidth
+                    }
+                    val message = "$fontStyle ${width}x$height horizontal=${layout.isHorizontal}"
 
-                    assertTrue(message, layout.timeFontSizeDp * fontStyle.timeWidthRatio <= drawableWidth)
+                    assertTrue(message, layout.timeFontSizeDp * fontStyle.timeWidthRatio <= timeWidth)
                     if (layout.showDate) {
-                        assertTrue(message, layout.secondaryFontSizeDp * fontStyle.dateWidthRatio <= drawableWidth)
+                        assertTrue(message, layout.secondaryFontSizeDp * fontStyle.dateWidthRatio <= secondaryWidth)
+                    }
+                    if (layout.showNextRing) {
+                        // 次の鳴動の行は、アイコンと空きと文字が横に並ぶ
+                        val nextRingWidth = layout.iconSizeDp + layout.iconSpacingDp +
+                            layout.secondaryFontSizeDp * fontStyle.nextRingWidthRatio
+                        assertTrue(message, nextRingWidth <= secondaryWidth)
                     }
                 }
             }

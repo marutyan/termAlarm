@@ -21,7 +21,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.marutyan.termalarm.R
-import com.marutyan.termalarm.alarm.AlarmSchedulerStore
 import com.marutyan.termalarm.data.AlarmDatabase
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.ui.alarmedit.AlarmEditScreen
@@ -65,7 +64,7 @@ class AlarmEditScreenTest {
     private fun string(resId: Int) = composeTestRule.activity.getString(resId)
 
     // 新規作成の編集ViewModel。予約は本物の窓口を通す
-    private fun newEditViewModel() = AlarmEditViewModel(repository, AlarmSchedulerStore(testAppContext()), null)
+    private fun newEditViewModel() = AlarmEditViewModel(repository, TestScheduleStore(repository), null)
 
     // 間隔設定シートを開き、間隔チップを変えると「全N回」のプレビューが追従することを保証する
     @Test
