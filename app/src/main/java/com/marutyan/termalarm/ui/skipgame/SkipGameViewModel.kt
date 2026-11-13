@@ -1,15 +1,18 @@
 package com.marutyan.termalarm.ui.skipgame
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.marutyan.termalarm.alarm.AlarmScheduler
+import com.marutyan.termalarm.alarm.AlarmSchedulerStore
+import com.marutyan.termalarm.alarm.ScheduleStore
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.Repositories
+import com.marutyan.termalarm.data.SettingsRepository
 import com.marutyan.termalarm.domain.AppSettings
 import com.marutyan.termalarm.domain.GameQuestion
 import com.marutyan.termalarm.domain.GameType
@@ -17,9 +20,11 @@ import com.marutyan.termalarm.domain.challengeQuestionCount
 import com.marutyan.termalarm.domain.generateGameQuestion
 import com.marutyan.termalarm.domain.judgeGameAnswer
 import com.marutyan.termalarm.domain.occurrenceCount
+import com.marutyan.termalarm.domain.playableGameTypes
 import com.marutyan.termalarm.domain.remainingOccurrenceCount
 import com.marutyan.termalarm.ui.common.clockTimePattern
 import com.marutyan.termalarm.ui.common.formatRangeAndInterval
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -56,6 +61,11 @@ data class SkipGameUiState(
     val currentQuestionIndex: Int = 0,
     /** 現在出題中の問題データ。種類別のゲーム画面を描画するために用いる。 */
     val question: GameQuestion? = null,
+    /**
+     * 出題のたびに1ずつ増える番号。同じ種類の問題はdata classとして等しくなることがあるため、
+     * 画面はこの番号でゲームの状態（回数や入力途中の値、センサーの登録）を作り直す。
+     */
+    val questionId: Int = 0,
     /** 直前の回答が不正解だったことを示すフラグ。再試行時の案内や通知表示に用いる。 */
     val justFailed: Boolean = false,
     /** 全問正解してチャレンジを達成したことを示すフラグ。画面終了や停止処理のトリガーに用いる。 */
@@ -72,14 +82,19 @@ class SkipGameViewModel(
     private val repository: AlarmRepository,
     context: Context? = null,
     private val alarmId: Long,
-    private val hasShakeSensor: Boolean,
+    hasShakeSensor: Boolean,
     private val occurrenceIndex: Int? = null,
     private val random: Random = Random.Default,
-    private val settingsRepository: com.marutyan.termalarm.data.SettingsRepository? = null,
+    private val settingsRepository: SettingsRepository? = null,
+    scheduleStore: ScheduleStore? = null,
+    private val timePattern: () -> String = { clockTimePattern(false) },
 ) : ViewModel() {
 
     // PendingIntent発行やRoomアクセスにはApplication Contextで十分なため、生成時点で切り替えて保持する
     private val appContext: Context? = context?.applicationContext
+
+    // ターム終了の保存と予約の片付けを任せる先。他の画面と同じ入口を通す
+    private val scheduleStore: ScheduleStore? = scheduleStore ?: appContext?.let { AlarmSchedulerStore(it) }
 
     // ターム終了目的かどうか（occurrenceIndexが渡されていない場合はターム終了とみなす）
     private val isTermEndScenario: Boolean = (occurrenceIndex == null)
@@ -87,23 +102,25 @@ class SkipGameViewModel(
     var uiState by mutableStateOf(SkipGameUiState(isTermEnd = isTermEndScenario))
         private set
 
-    // 出題可能なゲーム種類の集合。設定値と端末の加速度センサー有無から導出する
-    private var allowedTypes: Set<GameType> = GameType.entries.toSet()
+    // 設定で有効にした種類。センサーが使えないと分かったときに出題できる種類を求め直すため保持する
+    private var enabledGames: Set<GameType> = GameType.entries.toSet()
+
+    // 加速度センサーを使えるか。端末に無い場合に加え、登録に失敗した場合もfalseにする
+    private var hasAccelerometer: Boolean = hasShakeSensor
+
+    // 全問正解の処理を始めたか。決定の連打でターム終了が2回走らないようにする
+    private var isCompleting = false
+
+    // 出題できる種類。1つも無い設定（センサーの無い端末で振るだけ等）でも出題が止まらないよう計算にする
+    private val allowedTypes: Set<GameType>
+        get() = playableGameTypes(enabledGames, hasAccelerometer).ifEmpty { setOf(GameType.ARITHMETIC) }
 
     init {
         viewModelScope.launch {
             val schedule = repository.getById(alarmId)
             val settingsRepo = settingsRepository ?: appContext?.let { Repositories.settings(it) }
             val settings = settingsRepo?.observe()?.first() ?: AppSettings()
-
-            // 加速度センサーが無い端末では SHAKE_DEVICE と WALK を除外する
-            val enabledGames = settings.enabledGames
-            val availableGames = if (hasShakeSensor) {
-                enabledGames
-            } else {
-                enabledGames - setOf(GameType.SHAKE_DEVICE, GameType.WALK)
-            }
-            allowedTypes = if (availableGames.isNotEmpty()) availableGames else setOf(GameType.ARITHMETIC)
+            enabledGames = settings.enabledGames
 
             if (schedule != null) {
                 val totalCount = occurrenceCount(schedule)
@@ -119,14 +136,10 @@ class SkipGameViewModel(
                     challengeQuestionCount(schedule, 1.0).coerceAtLeast(1)
                 }
 
-                val timePattern = try {
-                    clockTimePattern(false)
-                } catch (e: Throwable) {
-                    "H:mm"
-                }
-                val timeFormatter = DateTimeFormatter.ofPattern(timePattern, Locale.getDefault())
+                val pattern = resolveTimePattern()
+                val timeFormatter = DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
                 val timeStr = now.format(timeFormatter)
-                val rangeAndInterval = formatRangeAndInterval(schedule, timePattern)
+                val rangeAndInterval = formatRangeAndInterval(schedule, pattern)
 
                 uiState = uiState.copy(
                     isLoading = false,
@@ -140,35 +153,52 @@ class SkipGameViewModel(
                     rangeAndIntervalText = rangeAndInterval,
                     totalQuestions = totalQ,
                     currentQuestionIndex = 0,
-                    question = generateGameQuestion(random, allowedTypes),
                     isTermEnd = isTermEndScenario,
-                )
+                ).withNewQuestion()
             } else {
                 // スケジュールが見つからない場合でも空画面にならないようフォールバック生成を行う
                 uiState = uiState.copy(
                     isLoading = false,
                     totalQuestions = 1,
-                    question = generateGameQuestion(random, allowedTypes),
                     isTermEnd = isTermEndScenario,
-                )
+                ).withNewQuestion()
             }
         }
     }
+
+    /**
+     * 時刻の表示形式を端末の設定から取り出す。
+     * 取り出せない場合も出題は続けたいので、ログを残して24時間表記へ倒す。
+     */
+    private fun resolveTimePattern(): String = try {
+        timePattern()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(LOG_TAG, "時刻の表示形式を取得できないため既定の形式を使う", e)
+        FALLBACK_TIME_PATTERN
+    }
+
+    // 新しい問題と、出題ごとに一意な番号をそろえて入れる。問題の差し替えは必ずここを通す
+    private fun SkipGameUiState.withNewQuestion(): SkipGameUiState =
+        copy(question = generateGameQuestion(random, allowedTypes), questionId = questionId + 1)
 
     /**
      * ユーザーの回答を判定する。
      * domain.judgeGameAnswerで正誤を評価し、正解なら次の問題へ進むか全問正解処理を行い、不正解なら再出題する。
      */
     fun submitAnswer(answer: String) {
+        if (isCompleting) return
         val question = uiState.question ?: return
         if (judgeGameAnswer(question, answer)) {
             val nextIndex = uiState.currentQuestionIndex + 1
             if (nextIndex >= uiState.totalQuestions) {
-                // 全問正解時の処理
+                // 全問正解時の処理。保存が終わるまでの間に届いた回答は受け付けない
+                isCompleting = true
                 viewModelScope.launch {
                     if (isTermEndScenario) {
                         // 保存と予約の入れ直し、曜日なしタームのオフまでを1か所へ任せる
-                        appContext?.let { AlarmScheduler.onSessionEnded(it, alarmId, ZonedDateTime.now()) }
+                        scheduleStore?.endSession(alarmId, ZonedDateTime.now())
                     }
                     uiState = uiState.copy(isSuccess = true, justFailed = false)
                 }
@@ -176,17 +206,23 @@ class SkipGameViewModel(
                 // 次の問題へ進む
                 uiState = uiState.copy(
                     currentQuestionIndex = nextIndex,
-                    question = generateGameQuestion(random, allowedTypes),
                     justFailed = false,
-                )
+                ).withNewQuestion()
             }
         } else {
             // 間違えたら問題をやり直す（アラームは止まらない）
-            uiState = uiState.copy(
-                question = generateGameQuestion(random, allowedTypes),
-                justFailed = true,
-            )
+            uiState = uiState.copy(justFailed = true).withNewQuestion()
         }
+    }
+
+    /**
+     * 加速度センサーの登録に失敗したときに画面から呼ぶ。
+     * 振ると歩くを以後の出題から外し、今の問題を出題できる種類で出し直す。利用者の誤りではないため不正解扱いにしない。
+     */
+    fun onAccelerometerUnavailable() {
+        if (!hasAccelerometer) return
+        hasAccelerometer = false
+        uiState = uiState.withNewQuestion()
     }
 
     /**
@@ -197,6 +233,12 @@ class SkipGameViewModel(
         uiState = uiState.copy(justFailed = false)
     }
 }
+
+// ログの発生元を示す名前
+private const val LOG_TAG = "SkipGameViewModel"
+
+// 端末の時刻形式を取り出せないときに使う24時間表記
+private const val FALLBACK_TIME_PATTERN = "H:mm"
 
 /**
  * SkipGameViewModelを生成するためのViewModelFactory。
@@ -209,7 +251,7 @@ class SkipGameViewModelFactory(
     private val hasShakeSensor: Boolean,
     private val occurrenceIndex: Int? = null,
     private val random: Random = Random.Default,
-    private val settingsRepository: com.marutyan.termalarm.data.SettingsRepository? = null,
+    private val settingsRepository: SettingsRepository? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =

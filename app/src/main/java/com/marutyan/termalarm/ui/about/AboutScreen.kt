@@ -16,7 +16,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -25,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.ui.theme.IbmPlexMono
 import com.marutyan.termalarm.ui.theme.customColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 依存ライブラリの名称と適用ライセンス名を保持するデータクラス。
@@ -215,15 +218,19 @@ private fun LicenseBodyText(
 }
 
 /**
- * rawリソースからテキスト全文を読み込み、remember で保持するComposable関数。
+ * rawリソースからテキスト全文を読み込んで保持するComposable関数。
  * 本文をコードへ埋め込まずリソースファイルを唯一の出どころとすることで、ライセンス文書の単一情報源を保つために用いる。
+ * ライセンス全文は長く、描画中にメインスレッドで読むと画面が引っかかるため、IOスレッドで読む。読み終わるまでは空文字を返す。
  */
 @Composable
 private fun rememberRawResourceText(resId: Int): String {
     val resources = LocalResources.current
-    return remember(resources, resId) {
-        resources.openRawResource(resId)
-            .bufferedReader()
-            .use { it.readText() }
+    val text by produceState(initialValue = "", resources, resId) {
+        value = withContext(Dispatchers.IO) {
+            resources.openRawResource(resId)
+                .bufferedReader()
+                .use { it.readText() }
+        }
     }
+    return text
 }

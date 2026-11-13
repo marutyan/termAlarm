@@ -2,7 +2,6 @@ package com.marutyan.termalarm.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,13 +11,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,46 +34,50 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.marutyan.termalarm.R
+import com.marutyan.termalarm.domain.ACCELEROMETER_GAME_TYPES
 import com.marutyan.termalarm.domain.GameType
+import com.marutyan.termalarm.domain.canToggleGame
+import com.marutyan.termalarm.ui.theme.HeadlineStyle
 import com.marutyan.termalarm.ui.theme.customColors
 
 /**
  * 出題するミニゲーム一覧画面に表示する各項目の定義情報。
- * GameType、表示名リソース、短い説明リソース、加速度センサー必須フラグを保持する。
+ * GameType、表示名リソース、短い説明リソースを保持する。
+ * センサーが要るかどうかはdomainの[ACCELEROMETER_GAME_TYPES]だけで決め、ここには重ねて持たない。
  */
 private data class GameListItemInfo(
     val type: GameType,
     val nameRes: Int,
     val noteRes: Int,
-    val requiresSensor: Boolean,
 )
 
+// 一覧に並べる順と、各種類の表示名・補足説明
 private val GAME_ITEMS = listOf(
-    GameListItemInfo(GameType.ARITHMETIC, R.string.game_kind_arithmetic, R.string.game_note_arithmetic, false),
-    GameListItemInfo(GameType.SEQUENTIAL_TAP, R.string.game_kind_sequential_tap, R.string.game_note_sequential_tap, false),
-    GameListItemInfo(GameType.TRANSCRIBE, R.string.game_kind_transcribe, R.string.game_note_transcribe, false),
-    GameListItemInfo(GameType.MIRROR_TEXT, R.string.game_kind_mirror_text, R.string.game_note_mirror_text, false),
-    GameListItemInfo(GameType.SEQUENCE_RECALL, R.string.game_kind_sequence_recall, R.string.game_note_sequence_recall, false),
-    GameListItemInfo(GameType.MEMORY_PAIRS, R.string.game_kind_memory_pairs, R.string.game_note_memory_pairs, false),
-    GameListItemInfo(GameType.COUNT_SHAPES, R.string.game_kind_count_shapes, R.string.game_note_count_shapes, false),
-    GameListItemInfo(GameType.COLOR_WORD, R.string.game_kind_color_word, R.string.game_note_color_word, false),
-    GameListItemInfo(GameType.SHAKE_DEVICE, R.string.game_kind_shake_device, R.string.game_note_shake_device, true),
-    GameListItemInfo(GameType.WALK, R.string.game_kind_walk, R.string.game_note_walk, true),
+    GameListItemInfo(GameType.ARITHMETIC, R.string.game_kind_arithmetic, R.string.game_note_arithmetic),
+    GameListItemInfo(GameType.SEQUENTIAL_TAP, R.string.game_kind_sequential_tap, R.string.game_note_sequential_tap),
+    GameListItemInfo(GameType.TRANSCRIBE, R.string.game_kind_transcribe, R.string.game_note_transcribe),
+    GameListItemInfo(GameType.MIRROR_TEXT, R.string.game_kind_mirror_text, R.string.game_note_mirror_text),
+    GameListItemInfo(GameType.SEQUENCE_RECALL, R.string.game_kind_sequence_recall, R.string.game_note_sequence_recall),
+    GameListItemInfo(GameType.MEMORY_PAIRS, R.string.game_kind_memory_pairs, R.string.game_note_memory_pairs),
+    GameListItemInfo(GameType.COUNT_SHAPES, R.string.game_kind_count_shapes, R.string.game_note_count_shapes),
+    GameListItemInfo(GameType.COLOR_WORD, R.string.game_kind_color_word, R.string.game_note_color_word),
+    GameListItemInfo(GameType.SHAKE_DEVICE, R.string.game_kind_shake_device, R.string.game_note_shake_device),
+    GameListItemInfo(GameType.WALK, R.string.game_kind_walk, R.string.game_note_walk),
 )
 
 /**
  * 出題するミニゲームを選択する画面。design/GameList.dc.htmlの設計に基づき、
  * 10種類のミニゲームを並べてチェックボックスで選択・解除を提供する。
- * 加速度センサーの有無に応じた選択可否判定と、最後の1つを解除させない制約を遵守する。
+ * 加速度センサーの有無に応じた選択可否と、この端末で出題できる種類を0にさせない制約は、domainの[canToggleGame]に従う。
  */
 @Composable
 fun GameListScreen(
@@ -117,7 +120,7 @@ fun GameListScreen(
             Text(
                 text = stringResource(R.string.game_list_title),
                 style = TextStyle(
-                    fontFamily = com.marutyan.termalarm.ui.theme.HeadlineStyle.fontFamily,
+                    fontFamily = HeadlineStyle.fontFamily,
                     fontWeight = FontWeight.W300,
                     fontSize = 24.sp,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -144,21 +147,19 @@ fun GameListScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 GAME_ITEMS.forEachIndexed { index, item ->
-                    val isChecked = item.type in enabledGames
-                    val isSensorAvailable = !item.requiresSensor || hasShakeSensor
-                    val isLastEnabled = isChecked && enabledGames.size == 1
-                    val isRowClickable = isSensorAvailable && (!isLastEnabled || !isChecked)
+                    val isSensorAvailable = item.type !in ACCELEROMETER_GAME_TYPES || hasShakeSensor
+                    // 出題できる最後の1つは外させない。押しても何も変えず、見た目もそのままにする
+                    val canToggle = canToggleGame(enabledGames, item.type, hasShakeSensor)
 
                     GameItemRow(
                         name = stringResource(item.nameRes),
                         note = stringResource(item.noteRes),
-                        isChecked = isChecked,
+                        isChecked = item.type in enabledGames,
                         isEnabled = isSensorAvailable,
-                        isLastOne = isLastEnabled,
                         isLastRow = index == GAME_ITEMS.size - 1,
                         onClick = {
-                            if (isRowClickable) {
-                                viewModel.toggleGame(item.type)
+                            if (canToggle) {
+                                viewModel.toggleGame(item.type, hasShakeSensor)
                             }
                         },
                     )
@@ -171,6 +172,7 @@ fun GameListScreen(
 /**
  * ミニゲーム選択画面の1行分の項目コンポーネント。
  * チェックボックス、ゲーム名、短い補足説明を描画し、タップでトグル操作を呼び出す。
+ * チェックボックスは絵で描いているため、行をtoggleableにして、読み上げにチェックの有無を伝える。
  */
 @Composable
 private fun GameItemRow(
@@ -178,12 +180,10 @@ private fun GameItemRow(
     note: String,
     isChecked: Boolean,
     isEnabled: Boolean,
-    isLastOne: Boolean,
     isLastRow: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dividerColor = MaterialTheme.colorScheme.background
     val primaryColor = MaterialTheme.colorScheme.primary
     val outlineColor = MaterialTheme.colorScheme.outline
     val surfaceColor = MaterialTheme.colorScheme.surface
@@ -200,23 +200,15 @@ private fun GameItemRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 54.dp)
-            .clickable(
+            .toggleable(
+                value = isChecked,
                 enabled = isEnabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
-                onClick = onClick,
+                role = Role.Checkbox,
+                onValueChange = { onClick() },
             )
-            .drawBehind {
-                if (!isLastRow) {
-                    val strokeWidth = 1.dp.toPx()
-                    drawLine(
-                        color = dividerColor,
-                        start = androidx.compose.ui.geometry.Offset(0f, size.height - strokeWidth / 2f),
-                        end = androidx.compose.ui.geometry.Offset(size.width, size.height - strokeWidth / 2f),
-                        strokeWidth = strokeWidth,
-                    )
-                }
-            }
+            .rowDivider(MaterialTheme.colorScheme.background, visible = !isLastRow)
             .padding(horizontal = 15.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(13.dp),
