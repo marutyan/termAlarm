@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
         // 鳴動画面の「タームを終了」から来たときは、鳴動を止める要求より先にここへ来ることがある。
         // そのとき鳴動画面を開き直すと確認画面の上に重なるため開かない
         if (intent?.hasExtra(EXTRA_DEEPLINK_END_TERM_ID) == true) return
-        val ringing = RingingService.currentRinging.value ?: return
+        val ringing = RingingService.currentRinging.value?.occurrence ?: return
         startActivity(RingingActivity.launchIntent(this, ringing))
     }
 }

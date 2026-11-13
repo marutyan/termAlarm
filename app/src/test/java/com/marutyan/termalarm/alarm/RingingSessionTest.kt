@@ -2,6 +2,7 @@ package com.marutyan.termalarm.alarm
 
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.ChallengeTiming
+import com.marutyan.termalarm.domain.StopMethod
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -18,6 +19,8 @@ import org.junit.Test
  * 鳴動中に次の回が届いたときに前の回が鳴り続ける、記録から落ちる、
  * 準備の遅れた前の回が後の回を上書きする、記録の書き込み中にサービスを畳む、
  * 引き継いだ後の回の時刻で前の回を記録する、という不具合が戻らないようにする。
+ * あわせて、問題を出す回を正解以外の要求で止めないこと、停止方法を問題の有無から推測しないこと、
+ * 二度寝チェックを元のセッションの記録として残すことを確かめる。
  */
 class RingingSessionTest {
 
@@ -27,8 +30,8 @@ class RingingSessionTest {
     private fun millisAt(hour: Int, minute: Int, day: Int = 14): Long =
         ZonedDateTime.of(2026, 9, day, hour, minute, 0, 0, zone).toInstant().toEpochMilli()
 
-    private fun occurrence(id: Long, hour: Int, minute: Int, day: Int = 14) =
-        RingingOccurrence(alarmId = id, triggerAtMillis = millisAt(hour, minute, day), isWakeCheck = false)
+    private fun occurrence(id: Long, hour: Int, minute: Int, day: Int = 14, isWakeCheck: Boolean = false) =
+        RingingOccurrence(alarmId = id, triggerAtMillis = millisAt(hour, minute, day), isWakeCheck = isWakeCheck)
 
     // 7:00から9:00まで5分ごと（全25回）
     private fun morningTerm(challengeTiming: ChallengeTiming = ChallengeTiming.NEVER) = AlarmSchedule(
@@ -64,7 +67,7 @@ class RingingSessionTest {
         val started = tracker.start(occurrence(1, 7, 5))
 
         assertEquals(occurrence(1, 7, 0), started.replaced)
-        assertEquals(occurrence(1, 7, 5), tracker.current.value)
+        assertEquals(occurrence(1, 7, 5), tracker.current.value?.occurrence)
     }
 
     @Test
@@ -164,8 +167,7 @@ class RingingSessionTest {
         val values = ringRecordValues(
             schedule = morningTerm(),
             occurrence = occurrence(1, 7, 10),
-            isTimeout = false,
-            explicitStopMethod = null,
+            stopMethod = StopMethod.TAP,
             nowMillis = millisAt(7, 12),
             zone = zone,
         )
@@ -175,6 +177,7 @@ class RingingSessionTest {
         assertEquals(millisAt(7, 12), values.stoppedAt)
         assertEquals(LocalDate.of(2026, 9, 14).toEpochDay(), values.sessionStartEpochDay)
         assertEquals("TAP", values.stopMethod)
+        assertFalse(values.isWakeCheck)
     }
 
     @Test
@@ -183,8 +186,7 @@ class RingingSessionTest {
         val values = ringRecordValues(
             schedule = nightTerm(),
             occurrence = occurrence(2, 0, 30, day = 15),
-            isTimeout = true,
-            explicitStopMethod = "AUTO_SILENCED",
+            stopMethod = StopMethod.AUTO_SILENCED,
             nowMillis = millisAt(7, 0, day = 15),
             zone = zone,
         )
@@ -198,8 +200,7 @@ class RingingSessionTest {
         val values = ringRecordValues(
             schedule = morningTerm(),
             occurrence = occurrence(1, 7, 0),
-            isTimeout = true,
-            explicitStopMethod = null,
+            stopMethod = StopMethod.AUTO_SILENCED,
             nowMillis = millisAt(7, 3),
             zone = zone,
         )
@@ -209,25 +210,140 @@ class RingingSessionTest {
     }
 
     @Test
-    fun `毎回出題するタームで押して止めた回は問題に正解した停止として記録する`() {
+    fun `毎回出題するタームでも解かずに止めた回は問題に正解した停止として記録しない`() {
+        // 停止方法は止めた経路が決める。問題を出す回だからといってCHALLENGEに書き換えない
         val values = ringRecordValues(
             schedule = morningTerm(challengeTiming = ChallengeTiming.EVERY_TIME),
             occurrence = occurrence(1, 7, 0),
-            isTimeout = false,
-            explicitStopMethod = null,
+            stopMethod = StopMethod.TAP,
             nowMillis = millisAt(7, 1),
             zone = zone,
         )
 
-        assertEquals("CHALLENGE", values.stopMethod)
+        assertEquals("TAP", values.stopMethod)
     }
 
     @Test
     fun `鳴っている回が何回目かは最初の回を0として数える`() {
-        val at = { hour: Int, minute: Int -> ZonedDateTime.of(2026, 9, 14, hour, minute, 0, 0, zone) }
-        assertEquals(0, ringingOccurrenceIndex(morningTerm(), at(7, 0)))
-        assertEquals(1, ringingOccurrenceIndex(morningTerm(), at(7, 5)))
-        assertEquals(24, ringingOccurrenceIndex(morningTerm(), at(9, 0)))
+        assertEquals(0, ringingOccurrenceIndex(morningTerm(), occurrence(1, 7, 0), zone))
+        assertEquals(1, ringingOccurrenceIndex(morningTerm(), occurrence(1, 7, 5), zone))
+        assertEquals(24, ringingOccurrenceIndex(morningTerm(), occurrence(1, 9, 0), zone))
+    }
+
+    // 22:00から23:50まで10分ごと（全12回）。日をまたぐ直前に終わるターム
+    private fun lateTerm() = AlarmSchedule(
+        id = 3,
+        startMinutes = 22 * 60,
+        endMinutes = 23 * 60 + 50,
+        startIntervalMinutes = 10,
+        endIntervalMinutes = 10,
+        repeatDays = setOf(DayOfWeek.MONDAY),
+        label = "",
+        enabled = true,
+        challengeTiming = ChallengeTiming.END_ONLY,
+        wakeCheck = true,
+    )
+
+    @Test
+    fun `日をまたいでから鳴った二度寝チェックは前日に始まったセッションとして記録する`() {
+        // 9/14 23:50の最後の回を止めた後、9/15 0:05に鳴った二度寝チェック
+        val values = ringRecordValues(
+            schedule = lateTerm(),
+            occurrence = occurrence(3, 0, 5, day = 15, isWakeCheck = true),
+            stopMethod = StopMethod.CHALLENGE,
+            nowMillis = millisAt(0, 6, day = 15),
+            zone = zone,
+        )
+
+        assertEquals(LocalDate.of(2026, 9, 14).toEpochDay(), values.sessionStartEpochDay)
+        assertTrue(values.isWakeCheck)
+        // 範囲の外の時刻から数えず、最後の回（全12回の0始まりで11）として記録する
+        assertEquals(11, values.occurrenceIndex)
+    }
+
+    @Test
+    fun `同じ日のうちに鳴った二度寝チェックはその日のセッションとして記録する`() {
+        // 7:00〜9:00のタームで、9:05に鳴った二度寝チェック
+        val values = ringRecordValues(
+            schedule = morningTerm(),
+            occurrence = occurrence(1, 9, 5, isWakeCheck = true),
+            stopMethod = StopMethod.TAP,
+            nowMillis = millisAt(9, 6),
+            zone = zone,
+        )
+
+        assertEquals(LocalDate.of(2026, 9, 14).toEpochDay(), values.sessionStartEpochDay)
+        assertEquals(24, values.occurrenceIndex)
+    }
+
+    @Test
+    fun `日をまたぐタームの範囲の後に鳴った二度寝チェックは始まった日のセッションとして記録する`() {
+        // 23:00〜翌1:00のタームで、9/15 1:05に鳴った二度寝チェック
+        assertEquals(
+            LocalDate.of(2026, 9, 14),
+            wakeCheckSessionStart(nightTerm(), ZonedDateTime.of(2026, 9, 15, 1, 5, 0, 0, zone)),
+        )
+    }
+
+    @Test
+    fun `最後の回だけ出題するタームでは日をまたいだ二度寝チェックも問題を出す回になる`() {
+        assertTrue(ringingRequiresChallenge(lateTerm(), occurrence(3, 0, 5, day = 15, isWakeCheck = true), zone))
+        assertFalse(ringingRequiresChallenge(lateTerm(), occurrence(3, 22, 0), zone))
+    }
+
+    @Test
+    fun `問題を出す回は正解以外の停止要求では止まらない`() {
+        val tracker = RingingSessionTracker()
+        val started = tracker.start(occurrence(1, 9, 0))
+        tracker.markRequiresChallenge(started.token, requiresChallenge = true)
+
+        // 通知の「停止」や外部アプリ(停止方法の指定なし)、押して停止(TAP)では止めない
+        assertNull(tracker.stopOnRequest(method = null))
+        assertNull(tracker.stopOnRequest(StopMethod.TAP))
+        assertTrue(tracker.isRinging)
+
+        assertEquals(occurrence(1, 9, 0), tracker.stopOnRequest(StopMethod.CHALLENGE))
+    }
+
+    @Test
+    fun `問題を出す回か分かる前は正解以外の停止要求で止まらない`() {
+        val tracker = RingingSessionTracker()
+        tracker.start(occurrence(1, 9, 0))
+
+        assertNull(tracker.current.value?.requiresChallenge)
+        assertNull(tracker.stopOnRequest(method = null))
+        assertTrue(tracker.isRinging)
+    }
+
+    @Test
+    fun `問題を出さない回は停止方法の指定が無い要求でも止まる`() {
+        val tracker = RingingSessionTracker()
+        val started = tracker.start(occurrence(1, 7, 0))
+        tracker.markRequiresChallenge(started.token, requiresChallenge = false)
+
+        assertEquals(occurrence(1, 7, 0), tracker.stopOnRequest(method = null))
+    }
+
+    @Test
+    fun `タームの終了は別のタームの鳴動を止めない`() {
+        val tracker = RingingSessionTracker()
+        val started = tracker.start(occurrence(2, 7, 0))
+        tracker.markRequiresChallenge(started.token, requiresChallenge = false)
+
+        assertNull(tracker.stopOnRequest(StopMethod.CHALLENGE, alarmId = 1))
+        assertEquals(occurrence(2, 7, 0), tracker.stopOnRequest(StopMethod.CHALLENGE, alarmId = 2))
+    }
+
+    @Test
+    fun `前の回への正解の判定は後から始まった回へ持ち越さない`() {
+        val tracker = RingingSessionTracker()
+        val first = tracker.start(occurrence(1, 7, 0))
+        tracker.start(occurrence(1, 7, 5))
+
+        // 準備の遅れた前の回が判定を書き込んでも、後の回の状態は読み込み中のまま変わらない
+        tracker.markRequiresChallenge(first.token, requiresChallenge = false)
+
+        assertNull(tracker.current.value?.requiresChallenge)
     }
 
     @Test

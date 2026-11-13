@@ -31,7 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import android.content.Context
 import com.marutyan.termalarm.alarm.AlarmSchedulerStore
+import com.marutyan.termalarm.alarm.RingingActivity
+import com.marutyan.termalarm.alarm.RingingService
+import com.marutyan.termalarm.domain.StopMethod
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.domain.AlarmSchedule
@@ -47,6 +51,8 @@ import kotlinx.coroutines.launch
 /**
  * 当日分のターム鳴動を終了する確認ポップアップComposable。
  * 対象タームの時刻範囲と残り回数を表示し、出題設定時はミニゲームへ遷移、非出題時はその場でScheduleStore.endSessionを実行する。
+ * 鳴動画面の「タームを終了」から開いたときは、鳴動を止めずにここへ来る。終了させたらそのタームの鳴動を止め、
+ * やめたら鳴動画面へ戻す（docs/SPEC.md「鳴動画面の操作」）。
  */
 @Composable
 fun TermEndDialog(
@@ -61,6 +67,11 @@ fun TermEndDialog(
     // 終了の保存と予約の入れ直しを対にして行う窓口。他の画面と同じ経路を通す
     val scheduleStore = remember(context) { AlarmSchedulerStore(context) }
     val coroutineScope = rememberCoroutineScope()
+    // やめたとき。このタームが鳴っていれば鳴動は続くので、止める手段のある鳴動画面へ戻す
+    val cancel = {
+        onDismiss()
+        reopenRingingScreenIfRinging(context, schedule.id)
+    }
     val remainingCount = remember(schedule, now) {
         remainingOccurrenceCount(schedule, now)
     }
@@ -72,7 +83,7 @@ fun TermEndDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = cancel,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
@@ -161,7 +172,7 @@ fun TermEndDialog(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = ripple(),
-                                    onClick = onDismiss,
+                                    onClick = cancel,
                                 )
                                 .padding(horizontal = 20.dp),
                             contentAlignment = Alignment.Center,
@@ -191,6 +202,9 @@ fun TermEndDialog(
                                             coroutineScope.launch {
                                                 // 保存だけだと、既に入っている今日の次の1回がそのまま鳴る
                                                 scheduleStore.endSession(schedule.id, now)
+                                                // 問題を出さないタームなので、解かずに止めた扱い(TAP)で鳴動を止める。
+                                                // 終了を保存してから止めるのは、止めたときの予約の入れ直しに終了を反映させるため
+                                                RingingService.stopTermIfRinging(context, schedule.id, StopMethod.TAP)
                                                 onDismiss()
                                             }
                                         }
@@ -211,4 +225,11 @@ fun TermEndDialog(
             }
         }
     }
+}
+
+// alarmIdのタームが鳴っていれば鳴動画面を開く。確認画面をやめたあと、鳴り続けている鳴動を止められるようにする
+private fun reopenRingingScreenIfRinging(context: Context, alarmId: Long) {
+    val ringing = RingingService.currentRinging.value?.occurrence ?: return
+    if (ringing.alarmId != alarmId) return
+    context.startActivity(RingingActivity.launchIntent(context, ringing))
 }

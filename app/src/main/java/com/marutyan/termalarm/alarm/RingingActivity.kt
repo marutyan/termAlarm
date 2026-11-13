@@ -56,7 +56,6 @@ import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.AppSettings
 import com.marutyan.termalarm.domain.StopMethod
-import com.marutyan.termalarm.domain.challengeQuestionCount
 import com.marutyan.termalarm.domain.nextTrigger
 import com.marutyan.termalarm.domain.occurrenceCount
 import com.marutyan.termalarm.domain.remainingOccurrenceCount
@@ -110,7 +109,7 @@ class RingingActivity : ComponentActivity() {
 
         // 何も鳴っていなければ閉じる。止める要求とこの画面の起動が前後すると、閉じる合図を受け取る前に
         // 鳴動が終わっていることがあり、そのままでは止める対象の無い画面が残る
-        val ringing = RingingService.currentRinging.value
+        val ringing = RingingService.currentRinging.value?.occurrence
         if (ringing == null) {
             finish()
             return
@@ -126,7 +125,7 @@ class RingingActivity : ComponentActivity() {
         // 鳴動中に次の回や別のタームが鳴り始めたら表示を差し替える。
         // 通知は同じ番号で出し直すため、全画面インテントが再び届くとは限らない
         lifecycleScope.launch {
-            RingingService.currentRinging.filterNotNull().collect { occurrence = it }
+            RingingService.currentRinging.filterNotNull().collect { occurrence = it.occurrence }
         }
 
         setContent {
@@ -236,12 +235,13 @@ private fun RingingScreen(
     val remainingCount = remember(currentSchedule, occurrenceAt) {
         remainingOccurrenceCount(currentSchedule, occurrenceAt)
     }
-    val currentOccurrenceIndex = remember(currentSchedule, occurrenceAt) {
-        ringingOccurrenceIndex(currentSchedule, occurrenceAt)
+    val currentOccurrenceIndex = remember(currentSchedule, occurrence) {
+        ringingOccurrenceIndex(currentSchedule, occurrence)
     }
 
-    val hasChallenge = remember(currentSchedule, currentOccurrenceIndex) {
-        challengeQuestionCount(currentSchedule, currentOccurrenceIndex) > 0
+    // サービスが通知の操作ボタンを選ぶときと同じ判定にする。食い違うと、画面と通知の一方からだけミッションを飛ばせる
+    val hasChallenge = remember(currentSchedule, occurrence) {
+        ringingRequiresChallenge(currentSchedule, occurrence)
     }
 
     if (showGame) {
@@ -283,8 +283,8 @@ private fun RingingScreen(
                 }
             },
             onEndTerm = {
-                // 鳴動音を停止して次回を予約
-                context.startService(RingingService.stopIntent(context, StopMethod.TAP))
+                // ここでは鳴動を止めない。寝ぼけたまま鳴動画面で完結させないため、アプリの確認画面で改めて実行させる。
+                // 鳴動は、確認画面でタームを終了させたときに止まる（docs/SPEC.md「鳴動画面の操作」）
                 // アプリを開いて確認画面（TermEndDialog）を出す
                 val mainIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
