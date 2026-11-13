@@ -149,6 +149,7 @@ class AlarmEditViewModelKtTest {
 
         assertNull(repository.getById(id))
         assertEquals(listOf(id), store.cancelled)
+        assertEquals(listOf(id), store.deleted)
     }
 
     @Test

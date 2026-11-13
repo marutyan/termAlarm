@@ -270,11 +270,7 @@ class AlarmEditViewModel(
     private suspend fun persist(state: AlarmEditUiState): Long? {
         val id = state.id
         if (id == null) {
-            val schedule = state.toSchedule(existingSkippedSessionStart = null)
-            val newId = repository.add(schedule)
-            // 予約の窓口に追加の操作が無いため、登録した行を窓口経由で保存し直して予約を入れる
-            scheduleStore.update(schedule.copy(id = newId))
-            return newId
+            return scheduleStore.add(state.toSchedule(existingSkippedSessionStart = null))
         }
         val latest = repository.getById(id) ?: return null
         val enabled = if (state.enabled != loadedEnabled) state.enabled else latest.enabled
@@ -289,11 +285,7 @@ class AlarmEditViewModel(
         val id = uiState.id ?: return
         if (uiState.isSaving) return
         viewModelScope.launch {
-            withContext(NonCancellable) {
-                // 予約の窓口に削除の操作が無いため、先にオフにして予約を取り消してから行を消す
-                scheduleStore.setEnabled(id, false)
-                repository.delete(uiState.toSchedule(existingSkippedSessionStart = null).copy(id = id))
-            }
+            withContext(NonCancellable) { scheduleStore.delete(id) }
             uiState = uiState.copy(isDeleted = true)
         }
     }
