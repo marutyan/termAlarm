@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -92,9 +93,12 @@ class RingingActivity : ComponentActivity() {
     /**
      * 通知の操作ボタンや自動消音で鳴動が止まったときに、この画面を閉じるための受け口。
      * 画面上のボタンで止めた場合は自分でfinish()するため、この経路は画面の外で止まったときだけに使う。
+     * 合図が届くまでに次の回が鳴り始めていれば、その回を出し続けるため閉じない。
      */
     private val ringingFinishedReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) = finish()
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (RingingService.currentRinging.value == null) finish()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,9 +136,10 @@ class RingingActivity : ComponentActivity() {
             // 鳴動画面も設定で選んだ配色に合わせる
             TermAlarmTheme(appTheme = settings.theme) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    // 回が変わったら、ミッション画面を出しているかどうかなどの状態を新しい回の分で作り直す
+                    // 別のタームに切り替わったら、ミッション画面を出しているかどうかなどの状態を作り直す。
+                    // 同じタームの次の回なら、解いている途中のミッションを保ったまま表示だけ差し替える
                     occurrence?.let { current ->
-                        key(current) {
+                        key(current.alarmId) {
                             RingingScreen(
                                 occurrence = current,
                                 onFinish = { finish() },
@@ -191,6 +196,16 @@ class RingingActivity : ComponentActivity() {
                     Intent.FLAG_ACTIVITY_NO_USER_ACTION
             }
 
+        /**
+         * alarmIdのタームが鳴っていれば鳴動画面を開く。確認画面やタームを終了するミッションをやめたあと、
+         * 鳴り続けている鳴動を止められるようにするために用いる。鳴っていなければ何もしない。
+         */
+        fun openIfRinging(context: Context, alarmId: Long) {
+            val ringing = RingingService.currentRinging.value?.occurrence ?: return
+            if (ringing.alarmId != alarmId) return
+            context.startActivity(launchIntent(context, ringing))
+        }
+
         // 通知のfullScreenIntent/contentIntentに使うPendingIntent。idごとに一意にする
         fun fullScreenPendingIntent(context: Context, occurrence: RingingOccurrence): PendingIntent =
             PendingIntent.getActivity(
@@ -216,85 +231,115 @@ private fun RingingScreen(
     val context = LocalContext.current
     val alarmId = occurrence.alarmId
     var schedule by remember { mutableStateOf<AlarmSchedule?>(null) }
-    // 回転しても解除チャレンジの画面から鳴動画面へ戻らないよう、作り直しをまたいで残す
+    // 読み込みが終わったか。nullのまま終わった(消された、読めなかった)ときと、まだ読んでいるときを分ける
+    var scheduleLoaded by remember { mutableStateOf(false) }
+    // 回転しても、同じタームの次の回が鳴り始めても、解除チャレンジの画面から鳴動画面へ戻らないよう残す
     var showGame by rememberSaveable { mutableStateOf(false) }
+    val ringingStatus by RingingService.currentRinging.collectAsState()
 
     // 鳴動中のoccurrenceの実時刻。予約時に意図していた時刻を使うことで、サービス起動の遅延に影響されない
     val occurrenceAt = remember(occurrence) { occurrence.occurrenceAt() }
 
     LaunchedEffect(alarmId) {
-        // 読み込みに失敗しても画面ごと落とさない。落ちるとサービスも巻き添えになり、鳴動が止まる。通知の「停止」で止められる
+        // 読み込みに失敗しても画面ごと落とさない。落ちるとサービスも巻き添えになり、鳴動が止まる
         schedule = runCatching { Repositories.alarm(context).getById(alarmId) }
             .onFailure { Log.e("RingingActivity", "鳴動中のタームを読めなかった", it) }
             .getOrNull()
+        scheduleLoaded = true
     }
 
-    val currentSchedule = schedule ?: return
-
-    val totalCount = remember(currentSchedule) { occurrenceCount(currentSchedule) }
-    val remainingCount = remember(currentSchedule, occurrenceAt) {
-        remainingOccurrenceCount(currentSchedule, occurrenceAt)
+    // 画面に出している回を載せて止める。正解や停止の直後に別の回へ切り替わっていたら、サービスはその回を止めない
+    val stopWith = { method: StopMethod ->
+        context.startService(RingingService.stopOccurrenceIntent(context, occurrence, method))
+        onFinish()
     }
-    val currentOccurrenceIndex = remember(currentSchedule, occurrence) {
-        ringingOccurrenceIndex(currentSchedule, occurrence)
-    }
-
-    // サービスが通知の操作ボタンを選ぶときと同じ判定にする。食い違うと、画面と通知の一方からだけミッションを飛ばせる
-    val hasChallenge = remember(currentSchedule, occurrence) {
-        ringingRequiresChallenge(currentSchedule, occurrence)
-    }
-
-    if (showGame) {
-        val repository = remember { Repositories.alarm(context) }
-        val hasShake = remember { hasShakeSensor(context) }
-        val gameViewModel: SkipGameViewModel = viewModel(
-            // ViewModelは画面が閉じるまで残るため、回ごとに別のものを使う。同じ鍵だと前の回の出題を引き継ぐ
-            key = "skipgame-$alarmId-${occurrence.triggerAtMillis}",
-            factory = SkipGameViewModelFactory(
-                repository = repository,
-                context = context,
-                alarmId = alarmId,
-                hasShakeSensor = hasShake,
-                occurrenceIndex = currentOccurrenceIndex,
-            ),
-        )
-        SkipGameScreen(
-            viewModel = gameViewModel,
-            onClose = {
-                context.startService(RingingService.stopIntent(context, StopMethod.CHALLENGE))
-                onFinish()
-            },
-        )
-    } else {
-        RingingContent(
-            isWakeCheck = occurrence.isWakeCheck,
-            schedule = currentSchedule,
+    val requiresChallenge = ringingStatus?.takeIf { it.occurrence == occurrence }?.requiresChallenge
+    when (ringingScreenMode(scheduleLoaded, schedule, requiresChallenge)) {
+        RingingScreenMode.LOADING -> Unit
+        RingingScreenMode.STOP_ONLY -> RingingStopOnlyContent(
             occurrenceAt = occurrenceAt,
-            totalCount = totalCount,
-            remainingCount = remainingCount,
-            currentOccurrence = currentOccurrenceIndex + 1,
-            currentOccurrenceIndex = currentOccurrenceIndex,
-            onStop = {
-                if (hasChallenge) {
-                    showGame = true
-                } else {
-                    context.startService(RingingService.stopIntent(context, StopMethod.TAP))
-                    onFinish()
-                }
-            },
-            onEndTerm = {
-                // ここでは鳴動を止めない。寝ぼけたまま鳴動画面で完結させないため、アプリの確認画面で改めて実行させる。
-                // 鳴動は、確認画面でタームを終了させたときに止まる（docs/SPEC.md「鳴動画面の操作」）
-                // アプリを開いて確認画面（TermEndDialog）を出す
-                val mainIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra(EXTRA_DEEPLINK_END_TERM_ID, alarmId)
-                }
-                context.startActivity(mainIntent)
-                onFinish()
-            },
+            onStop = { stopWith(StopMethod.TAP) },
         )
+        // タームが無くても出題できる。ViewModelはタームを読めないとき既定の1問を出す
+        RingingScreenMode.CHALLENGE_ONLY -> RingingChallenge(
+            alarmId = alarmId,
+            occurrenceIndex = 0,
+            onSolved = { stopWith(StopMethod.CHALLENGE) },
+        )
+        RingingScreenMode.NORMAL -> {
+            val currentSchedule = schedule ?: return
+            val totalCount = remember(currentSchedule) { occurrenceCount(currentSchedule) }
+            val remainingCount = remember(currentSchedule, occurrenceAt) {
+                remainingOccurrenceCount(currentSchedule, occurrenceAt)
+            }
+            val currentOccurrenceIndex = remember(currentSchedule, occurrence) {
+                ringingOccurrenceIndex(currentSchedule, occurrence)
+            }
+            // サービスが通知の操作ボタンを選ぶときと同じ判定にする。食い違うと、画面と通知の一方からだけミッションを飛ばせる
+            val hasChallenge = remember(currentSchedule, occurrence) {
+                ringingRequiresChallenge(currentSchedule, occurrence)
+            }
+
+            if (showGame) {
+                RingingChallenge(
+                    alarmId = alarmId,
+                    occurrenceIndex = currentOccurrenceIndex,
+                    onSolved = { stopWith(StopMethod.CHALLENGE) },
+                )
+            } else {
+                RingingContent(
+                    isWakeCheck = occurrence.isWakeCheck,
+                    schedule = currentSchedule,
+                    occurrenceAt = occurrenceAt,
+                    totalCount = totalCount,
+                    remainingCount = remainingCount,
+                    currentOccurrence = currentOccurrenceIndex + 1,
+                    currentOccurrenceIndex = currentOccurrenceIndex,
+                    // 通常アラーム(開始と終了が同じ)は終わらせるタームが無く、確認画面も出ないため置かない
+                    showEndTerm = !currentSchedule.isSingleAlarm,
+                    onStop = {
+                        if (hasChallenge) showGame = true else stopWith(StopMethod.TAP)
+                    },
+                    onEndTerm = {
+                        // ここでは鳴動を止めない。寝ぼけたまま鳴動画面で完結させないため、アプリの確認画面で改めて実行させる。
+                        // 鳴動は、確認画面でタームを終了させたときに止まる（docs/SPEC.md「鳴動画面の操作」）
+                        val mainIntent = Intent(context, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            putExtra(EXTRA_DEEPLINK_END_TERM_ID, alarmId)
+                        }
+                        context.startActivity(mainIntent)
+                        onFinish()
+                    },
+                )
+            }
+        }
     }
+}
+
+/**
+ * 鳴動を止めるための解除チャレンジ。正解したらonSolvedを呼ぶ。
+ * ViewModelはタームごとに1つにする。同じタームの次の回が鳴り始めても、解いている途中の問題を作り直さないため。
+ */
+@Composable
+private fun RingingChallenge(
+    alarmId: Long,
+    occurrenceIndex: Int,
+    onSolved: () -> Unit,
+) {
+    val context = LocalContext.current
+    val repository = remember { Repositories.alarm(context) }
+    val hasShake = remember { hasShakeSensor(context) }
+    val gameViewModel: SkipGameViewModel = viewModel(
+        key = "skipgame-$alarmId",
+        factory = SkipGameViewModelFactory(
+            repository = repository,
+            context = context,
+            alarmId = alarmId,
+            hasShakeSensor = hasShake,
+            occurrenceIndex = occurrenceIndex,
+        ),
+    )
+    SkipGameScreen(viewModel = gameViewModel, onClose = onSolved)
 }
 
 /**
@@ -312,6 +357,8 @@ internal fun RingingContent(
     onStop: () -> Unit,
     onEndTerm: () -> Unit,
     modifier: Modifier = Modifier,
+    // 「タームを終了」のカードを出すか。通常アラームでは終わらせるタームが無いので出さない
+    showEndTerm: Boolean = true,
     // 二度寝チェックとして鳴っているか。何回目かの代わりに用件を出すために用いる
     isWakeCheck: Boolean = false,
 ) {
@@ -461,9 +508,11 @@ internal fun RingingContent(
                 )
 
                 // 9. その下に「タームを終了」。枠線だけのカード。右に「>」
-                RingingEndTermCard(
-                    onClick = onEndTerm,
-                )
+                if (showEndTerm) {
+                    RingingEndTermCard(
+                        onClick = onEndTerm,
+                    )
+                }
             }
 
             // ボタン群を下端から浮かせるためのスペーサー（余った高さを上1 : 下0.45で分ける）

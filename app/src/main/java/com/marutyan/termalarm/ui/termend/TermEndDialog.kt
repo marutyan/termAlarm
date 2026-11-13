@@ -31,10 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import android.content.Context
 import com.marutyan.termalarm.alarm.AlarmSchedulerStore
 import com.marutyan.termalarm.alarm.RingingActivity
 import com.marutyan.termalarm.alarm.RingingService
+import com.marutyan.termalarm.alarm.termEndSessionTime
 import com.marutyan.termalarm.domain.StopMethod
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.domain.AlarmSchedule
@@ -68,7 +68,7 @@ fun TermEndDialog(
     // やめたとき。このタームが鳴っていれば鳴動は続くので、止める手段のある鳴動画面へ戻す
     val cancel = {
         onDismiss()
-        reopenRingingScreenIfRinging(context, schedule.id)
+        RingingActivity.openIfRinging(context, schedule.id)
     }
     val remainingCount = remember(schedule, now) {
         remainingOccurrenceCount(schedule, now)
@@ -199,7 +199,14 @@ fun TermEndDialog(
                                         } else {
                                             coroutineScope.launch {
                                                 // 保存だけだと、既に入っている今日の次の1回がそのまま鳴る
-                                                scheduleStore.endSession(schedule.id, now)
+                                                // このタームが鳴っていれば、いまの時刻ではなく鳴っている回のセッションを終える。
+                                                // 日をまたいだ直後の二度寝チェックから終えたとき、今夜のセッションを飛ばさないため
+                                                val endAt = termEndSessionTime(
+                                                    schedule,
+                                                    RingingService.currentRinging.value?.occurrence,
+                                                    now,
+                                                )
+                                                scheduleStore.endSession(schedule.id, endAt)
                                                 // 問題を出さないタームなので、解かずに止めた扱い(TAP)で鳴動を止める。
                                                 // 終了を保存してから止めるのは、止めたときの予約の入れ直しに終了を反映させるため
                                                 RingingService.stopTermIfRinging(context, schedule.id, StopMethod.TAP)
@@ -223,11 +230,4 @@ fun TermEndDialog(
             }
         }
     }
-}
-
-// alarmIdのタームが鳴っていれば鳴動画面を開く。確認画面をやめたあと、鳴り続けている鳴動を止められるようにする
-private fun reopenRingingScreenIfRinging(context: Context, alarmId: Long) {
-    val ringing = RingingService.currentRinging.value?.occurrence ?: return
-    if (ringing.alarmId != alarmId) return
-    context.startActivity(RingingActivity.launchIntent(context, ringing))
 }

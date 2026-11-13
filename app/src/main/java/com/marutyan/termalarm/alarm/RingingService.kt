@@ -1,5 +1,6 @@
 package com.marutyan.termalarm.alarm
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -67,6 +68,9 @@ class RingingService : Service() {
     private var fadeJob: Job? = null
     private var vibrator: Vibrator? = null
 
+    // いま前面に出している通知。同じ回が2度届いたときに、前面で立つ応答として出し直す
+    private var foregroundNotification: Notification? = null
+
     // 最後に受け取った開始要求の番号。畳むときに渡し、後から届いた鳴動の要求ごと止めないようにする
     private var lastStartId = 0
 
@@ -75,10 +79,12 @@ class RingingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         when (intent?.action) {
-            ACTION_STOP -> stopOnRequest(stopMethodFrom(intent), alarmId = null)
-            ACTION_STOP_TERM -> stopOnRequest(
+            ACTION_STOP -> stopOnRequest(
                 stopMethodFrom(intent),
-                alarmId = intent.getLongExtra(EXTRA_ALARM_ID, -1L),
+                // 載っていなければnull。どの回でも止めてよい要求(通知の「停止」や外部アプリ)として扱う
+                alarmId = intent.getLongExtra(EXTRA_ALARM_ID, -1L).takeIf { it != -1L },
+                triggerAtMillis = intent.takeIf { it.hasExtra(EXTRA_TRIGGER_AT_MILLIS) }
+                    ?.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, -1L),
             )
             else -> startRinging(intent)
         }
@@ -89,8 +95,8 @@ class RingingService : Service() {
      * 利用者からの停止要求を処理する。問題を出す回への正解以外の要求や、指定と別のタームへの要求は受け付けず、鳴らし続ける。
      * 停止方法の指定が無い要求(通知の「停止」や外部アプリ)は、問題を解かずに止めたものとしてTAPで記録する。
      */
-    private fun stopOnRequest(method: StopMethod?, alarmId: Long?) {
-        val stopped = tracker.stopOnRequest(method, alarmId)
+    private fun stopOnRequest(method: StopMethod?, alarmId: Long?, triggerAtMillis: Long?) {
+        val stopped = tracker.stopOnRequest(method, alarmId, triggerAtMillis)
         if (stopped == null) {
             // 鳴っていないときに止める要求が届いても、サービスを残さない。鳴っていればfinishIfIdleは何もしない
             finishIfIdle()
@@ -109,18 +115,24 @@ class RingingService : Service() {
             finishIfIdle()
             return
         }
+        val started = tracker.start(occurrence)
+        if (started == null) {
+            // いま鳴っている回と同じ回が2度届いた。鳴らし直さず、記録も増やさない。
+            // startForegroundService()で届いた要求には前面で立つ応答が要るため、いまの通知を出し直す
+            startForegroundWith(foregroundNotification ?: placeholderNotification())
+            return
+        }
         // 前の回の準備がまだ終わっていなければ打ち切る。終わった後に、この回の音や振動を上書きさせないため
         startupJob?.cancel()
         startupJob = null
         releaseRingingResources()
-        val started = tracker.start(occurrence)
         // 押し出された回は利用者が止めたわけではないので、放置として記録する。
         // 鳴ったこと自体は事実であり、記録から落とすと実績が実態とずれる（docs/SPEC.md「見せ方」）
         started.replaced?.let { replaced -> recordAndReschedule(replaced, StopMethod.AUTO_SILENCED) }
 
         // startForegroundService()からは数秒以内にstartForeground()を呼ぶ必要がある。
         // タームを読み終えるのを待つと間に合わないことがあるため、まず中身の無い通知で立つ
-        startForegroundPlaceholder()
+        startForegroundWith(placeholderNotification())
         startupJob = scope.launch { prepareAndRing(occurrence, started.token) }
     }
 
@@ -289,8 +301,8 @@ class RingingService : Service() {
      * 鳴っているタームを読み終える前に、フォアグラウンドとして立つためだけに出す通知。
      * 中身は[startForegroundNotification]がすぐ上書きする。
      */
-    private fun startForegroundPlaceholder() {
-        val notification = NotificationCompat.Builder(this, ensureChannel())
+    private fun placeholderNotification(): Notification =
+        NotificationCompat.Builder(this, ensureChannel())
             .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle(getString(R.string.ringing_notification_title))
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -298,6 +310,10 @@ class RingingService : Service() {
             .setLocalOnly(true)
             .setShowWhen(false)
             .build()
+
+    // 鳴動中の通知を前面サービスとして出し、同じ回が重ねて届いたときに出し直せるよう覚えておく
+    private fun startForegroundWith(notification: Notification) {
+        foregroundNotification = notification
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
@@ -345,12 +361,7 @@ class RingingService : Service() {
                 }
             }
             .build()
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-        )
+        startForegroundWith(notification)
     }
 
     // 通知の操作ボタンから、このサービス自身へIntentを送り返すためのPendingIntent。
@@ -392,9 +403,6 @@ class RingingService : Service() {
         const val ACTION_RINGING_FINISHED = "com.marutyan.termalarm.alarm.action.RINGING_FINISHED"
 
         const val ACTION_STOP = "com.marutyan.termalarm.alarm.action.STOP"
-
-        // 指定のタームが鳴っていれば止める要求。タームの終了を確かめたときに、別のタームの鳴動まで止めないために分ける
-        private const val ACTION_STOP_TERM = "com.marutyan.termalarm.alarm.action.STOP_TERM"
         const val EXTRA_STOP_METHOD = "com.marutyan.termalarm.alarm.extra.STOP_METHOD"
 
         // 鳴動の状態の置き場所。サービスより長く生きるため、サービスが破棄されるときに[RingingSessionTracker.reset]で空にする
@@ -419,14 +427,17 @@ class RingingService : Service() {
         fun stopTermIfRinging(context: Context, alarmId: Long, stopMethod: StopMethod) {
             // 鳴っていないのにサービスを起こすと、起動してすぐ畳むだけの無駄な往復になる
             if (currentRinging.value?.occurrence?.alarmId != alarmId) return
-            context.startService(
-                Intent(context, RingingService::class.java).apply {
-                    action = ACTION_STOP_TERM
-                    putExtra(EXTRA_ALARM_ID, alarmId)
-                    putExtra(EXTRA_STOP_METHOD, stopMethod.name)
-                },
-            )
+            context.startService(stopIntent(context, stopMethod).putExtra(EXTRA_ALARM_ID, alarmId))
         }
+
+        /**
+         * 鳴動画面で止めるときのIntentを生成する。画面に出している回を載せ、サービスはその回が鳴っているときだけ止める。
+         * 正解した直後に別の回へ切り替わっていたとき、切り替わった後の回をミッションなしで止めないため。
+         */
+        fun stopOccurrenceIntent(context: Context, occurrence: RingingOccurrence, stopMethod: StopMethod): Intent =
+            stopIntent(context, stopMethod)
+                .putExtra(EXTRA_ALARM_ID, occurrence.alarmId)
+                .putExtra(EXTRA_TRIGGER_AT_MILLIS, occurrence.triggerAtMillis)
 
         /**
          * 鳴動の予約や鳴動画面のIntentから、どの回かを読み取る。alarmIdが無ければnullを返す。

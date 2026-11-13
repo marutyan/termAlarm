@@ -17,6 +17,7 @@ import androidx.core.view.WindowCompat
 import com.marutyan.termalarm.alarm.AlarmScheduler
 import com.marutyan.termalarm.alarm.RingingActivity
 import com.marutyan.termalarm.alarm.RingingService
+import com.marutyan.termalarm.alarm.shouldOpenRingingScreen
 import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.domain.AppSettings
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,8 +33,21 @@ import com.marutyan.termalarm.ui.theme.TermAlarmTheme
  * アプリの起点となるActivity。Repositoryを1つだけ組み立ててNavHostへ渡す(依存注入フレームワークは使わない手作り配線)。
  */
 class MainActivity : ComponentActivity() {
+
+    /**
+     * 鳴動画面の「タームを終了」から始まった、タームを終了する流れ(確認画面とミッション)の対象。流れの外ならnull。
+     * 流れの間にそのタームの鳴動画面を上に開くと、確認画面やミッションが隠れるため、開くのを控える目印にする。
+     * 起動Intentのextraは最初の描画で消されるため、onCreateで読んで回転をまたいで持つ。
+     */
+    private var endTermFlowAlarmId: Long? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        endTermFlowAlarmId = if (savedInstanceState != null) {
+            savedInstanceState.getLong(STATE_END_TERM_FLOW_ALARM_ID, -1L).takeIf { it >= 0 }
+        } else {
+            intent?.getLongExtra(EXTRA_DEEPLINK_END_TERM_ID, -1L)?.takeIf { it >= 0 }
+        }
         // ステータスバー/ナビゲーションバーの裏まで描画するエッジツーエッジ表示を有効化
         enableEdgeToEdge()
         // 回転などで作り直されたときは、すでに済ませているので繰り返さない
@@ -63,7 +77,11 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val repository = remember { Repositories.alarm(context) }
                     val hasShakeSensor = remember { hasShakeSensor(context) }
-                    TermAlarmNavHost(repository = repository, hasShakeSensor = hasShakeSensor)
+                    TermAlarmNavHost(
+                        repository = repository,
+                        hasShakeSensor = hasShakeSensor,
+                        onEndTermFlowFinished = { endTermFlowAlarmId = null },
+                    )
                 }
             }
         }
@@ -80,10 +98,20 @@ class MainActivity : ComponentActivity() {
      * アプリを開く以外に鳴動画面へ入って止める経路が無いため。
      */
     private fun openRingingScreenIfRinging() {
-        // 鳴動画面の「タームを終了」から来たときは、鳴動を止める要求より先にここへ来ることがある。
-        // そのとき鳴動画面を開き直すと確認画面の上に重なるため開かない
-        if (intent?.hasExtra(EXTRA_DEEPLINK_END_TERM_ID) == true) return
-        val ringing = RingingService.currentRinging.value?.occurrence ?: return
+        val ringing = RingingService.currentRinging.value?.occurrence
+        // 鳴動が止まっていれば、タームを終了する流れの目印も役目を終える
+        if (ringing == null) endTermFlowAlarmId = null
+        if (ringing == null || !shouldOpenRingingScreen(ringing, endTermFlowAlarmId)) return
         startActivity(RingingActivity.launchIntent(this, ringing))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        endTermFlowAlarmId?.let { outState.putLong(STATE_END_TERM_FLOW_ALARM_ID, it) }
+    }
+
+    private companion object {
+        // 回転をまたいで、タームを終了する流れの対象を持つための鍵
+        const val STATE_END_TERM_FLOW_ALARM_ID = "end_term_flow_alarm_id"
     }
 }

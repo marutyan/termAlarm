@@ -163,4 +163,41 @@ class RingingScreenTest {
         composeTestRule.waitForIdle()
         assertTrue("ターム終了が長押しで実行されたこと", endTermClicked)
     }
+
+    // 通常アラーム(開始と終了が同じ)では終わらせるタームが無いため、「タームを終了」のカードを出さない
+    @Test
+    fun 通常アラームではタームを終了を出さない() {
+        val schedule = AlarmSchedule(
+            id = 1L,
+            startMinutes = 7 * 60,
+            endMinutes = 7 * 60,
+            startIntervalMinutes = 5,
+            endIntervalMinutes = 5,
+            repeatDays = setOf(DayOfWeek.MONDAY),
+            label = "",
+            enabled = true,
+        )
+        val occurrenceAt = ZonedDateTime.of(LocalDate.now(), LocalTime.of(7, 0), ZoneId.systemDefault())
+
+        composeTestRule.setContent {
+            TermAlarmTheme {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    RingingContent(
+                        schedule = schedule,
+                        occurrenceAt = occurrenceAt,
+                        totalCount = 1,
+                        remainingCount = 0,
+                        currentOccurrence = 1,
+                        currentOccurrenceIndex = 0,
+                        onStop = {},
+                        onEndTerm = {},
+                        showEndTerm = !schedule.isSingleAlarm,
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("ストップ").assertExists()
+        composeTestRule.onNodeWithText("タームを終了").assertDoesNotExist()
+    }
 }

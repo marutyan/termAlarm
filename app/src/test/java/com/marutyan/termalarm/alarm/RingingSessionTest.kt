@@ -9,6 +9,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,7 +65,7 @@ class RingingSessionTest {
         val tracker = RingingSessionTracker()
         tracker.start(occurrence(1, 7, 0))
 
-        val started = tracker.start(occurrence(1, 7, 5))
+        val started = tracker.start(occurrence(1, 7, 5))!!
 
         assertEquals(occurrence(1, 7, 0), started.replaced)
         assertEquals(occurrence(1, 7, 5), tracker.current.value?.occurrence)
@@ -75,33 +76,43 @@ class RingingSessionTest {
         val tracker = RingingSessionTracker()
         tracker.start(occurrence(1, 7, 0))
 
-        val started = tracker.start(occurrence(2, 7, 0))
+        val started = tracker.start(occurrence(2, 7, 0))!!
 
         assertEquals(occurrence(1, 7, 0), started.replaced)
     }
 
     @Test
     fun `鳴っていないときに始めた回は何も押し出さない`() {
-        assertNull(RingingSessionTracker().start(occurrence(1, 7, 0)).replaced)
+        assertNull(RingingSessionTracker().start(occurrence(1, 7, 0))!!.replaced)
     }
 
     @Test
     fun `準備の間に次の回が始まると前の回の番号は現在ではなくなる`() {
         val tracker = RingingSessionTracker()
-        val first = tracker.start(occurrence(1, 7, 0))
-        val second = tracker.start(occurrence(2, 7, 0))
+        val first = tracker.start(occurrence(1, 7, 0))!!
+        val second = tracker.start(occurrence(2, 7, 0))!!
 
         assertFalse(tracker.isCurrent(first.token))
         assertTrue(tracker.isCurrent(second.token))
     }
 
     @Test
-    fun `同じ回が2度届いても前に届いた方の番号は現在ではなくなる`() {
+    fun `鳴っている回と同じ回が2度届いても押し出さず番号も変えない`() {
         val tracker = RingingSessionTracker()
-        val first = tracker.start(occurrence(1, 7, 0))
-        tracker.start(occurrence(1, 7, 0))
+        val first = tracker.start(occurrence(1, 7, 0))!!
 
-        assertFalse(tracker.isCurrent(first.token))
+        // 押し出すと、同じ予定時刻の記録が「放置」と実際の停止の2行になる
+        assertNull(tracker.start(occurrence(1, 7, 0)))
+        assertTrue(tracker.isCurrent(first.token))
+    }
+
+    @Test
+    fun `止めた後に同じ回が届いたら鳴らし直す`() {
+        val tracker = RingingSessionTracker()
+        tracker.start(occurrence(1, 7, 0))
+        tracker.stop()
+
+        assertNotNull(tracker.start(occurrence(1, 7, 0)))
     }
 
     @Test
@@ -117,7 +128,7 @@ class RingingSessionTest {
     @Test
     fun `前の回の自動消音は後から始まった回を止めない`() {
         val tracker = RingingSessionTracker()
-        val first = tracker.start(occurrence(1, 7, 0))
+        val first = tracker.start(occurrence(1, 7, 0))!!
         tracker.start(occurrence(1, 7, 5))
 
         assertNull(tracker.stop(first.token))
@@ -294,7 +305,7 @@ class RingingSessionTest {
     @Test
     fun `問題を出す回は正解以外の停止要求では止まらない`() {
         val tracker = RingingSessionTracker()
-        val started = tracker.start(occurrence(1, 9, 0))
+        val started = tracker.start(occurrence(1, 9, 0))!!
         tracker.markRequiresChallenge(started.token, requiresChallenge = true)
 
         // 通知の「停止」や外部アプリ(停止方法の指定なし)、押して停止(TAP)では止めない
@@ -318,7 +329,7 @@ class RingingSessionTest {
     @Test
     fun `問題を出さない回は停止方法の指定が無い要求でも止まる`() {
         val tracker = RingingSessionTracker()
-        val started = tracker.start(occurrence(1, 7, 0))
+        val started = tracker.start(occurrence(1, 7, 0))!!
         tracker.markRequiresChallenge(started.token, requiresChallenge = false)
 
         assertEquals(occurrence(1, 7, 0), tracker.stopOnRequest(method = null))
@@ -327,7 +338,7 @@ class RingingSessionTest {
     @Test
     fun `タームの終了は別のタームの鳴動を止めない`() {
         val tracker = RingingSessionTracker()
-        val started = tracker.start(occurrence(2, 7, 0))
+        val started = tracker.start(occurrence(2, 7, 0))!!
         tracker.markRequiresChallenge(started.token, requiresChallenge = false)
 
         assertNull(tracker.stopOnRequest(StopMethod.CHALLENGE, alarmId = 1))
@@ -337,7 +348,7 @@ class RingingSessionTest {
     @Test
     fun `前の回への正解の判定は後から始まった回へ持ち越さない`() {
         val tracker = RingingSessionTracker()
-        val first = tracker.start(occurrence(1, 7, 0))
+        val first = tracker.start(occurrence(1, 7, 0))!!
         tracker.start(occurrence(1, 7, 5))
 
         // 準備の遅れた前の回が判定を書き込んでも、後の回の状態は読み込み中のまま変わらない
@@ -353,5 +364,78 @@ class RingingSessionTest {
         // 4/7*5 = 2.86 なので3
         assertEquals(3, alarmVolumeLevel(currentVolume = 4, maxVolume = 7))
         assertEquals(3, alarmVolumeLevel(currentVolume = 0, maxVolume = 0))
+    }
+
+    @Test
+    fun `正解した回と別の回が鳴っていれば止めない`() {
+        val tracker = RingingSessionTracker()
+        tracker.start(occurrence(1, 7, 0))
+        val second = tracker.start(occurrence(2, 7, 0))!!
+        tracker.markRequiresChallenge(second.token, requiresChallenge = false)
+
+        // 画面が1のタームの回で正解した直後に、2のタームへ切り替わっていた
+        assertNull(tracker.stopOnRequest(StopMethod.CHALLENGE, alarmId = 1, triggerAtMillis = millisAt(7, 0)))
+        // 同じタームでも、次の回へ切り替わっていれば止めない
+        assertNull(tracker.stopOnRequest(StopMethod.CHALLENGE, alarmId = 2, triggerAtMillis = millisAt(6, 55)))
+        assertTrue(tracker.isRinging)
+
+        assertEquals(
+            occurrence(2, 7, 0),
+            tracker.stopOnRequest(StopMethod.CHALLENGE, alarmId = 2, triggerAtMillis = millisAt(7, 0)),
+        )
+    }
+
+    @Test
+    fun `タームを読み込み中の鳴動画面は何も出さない`() {
+        assertEquals(RingingScreenMode.LOADING, ringingScreenMode(loaded = false, schedule = null, requiresChallenge = null))
+    }
+
+    @Test
+    fun `タームを読めた鳴動画面はいつもの画面を出す`() {
+        assertEquals(RingingScreenMode.NORMAL, ringingScreenMode(loaded = true, schedule = morningTerm(), requiresChallenge = true))
+    }
+
+    @Test
+    fun `消されたタームの問題を出さない回は停止ボタンだけを出す`() {
+        assertEquals(RingingScreenMode.STOP_ONLY, ringingScreenMode(loaded = true, schedule = null, requiresChallenge = false))
+    }
+
+    @Test
+    fun `消されたタームの問題を出す回と判定前の回はミッションを出し空白にしない`() {
+        assertEquals(RingingScreenMode.CHALLENGE_ONLY, ringingScreenMode(loaded = true, schedule = null, requiresChallenge = true))
+        assertEquals(RingingScreenMode.CHALLENGE_ONLY, ringingScreenMode(loaded = true, schedule = null, requiresChallenge = null))
+    }
+
+    @Test
+    fun `日をまたいだ二度寝チェックから終了すると前日に始まったセッションを終える`() {
+        val now = ZonedDateTime.of(2026, 9, 15, 0, 6, 0, 0, zone)
+        val at = termEndSessionTime(lateTerm(), occurrence(3, 0, 5, day = 15, isWakeCheck = true), now, zone)
+
+        // 9/14 22:00。今夜(9/15)のセッションを飛ばさない
+        assertEquals(ZonedDateTime.of(2026, 9, 14, 22, 0, 0, 0, zone), at)
+    }
+
+    @Test
+    fun `鳴っている回から終了するとその回のセッションを終える`() {
+        val now = ZonedDateTime.of(2026, 9, 15, 0, 40, 0, 0, zone)
+        val ringing = occurrence(2, 0, 30, day = 15)
+
+        assertEquals(ringing.occurrenceAt(zone), termEndSessionTime(nightTerm(), ringing, now, zone))
+    }
+
+    @Test
+    fun `鳴っていないか別のタームが鳴っていれば今の時刻で終了する`() {
+        val now = ZonedDateTime.of(2026, 9, 15, 0, 6, 0, 0, zone)
+
+        assertEquals(now, termEndSessionTime(lateTerm(), ringing = null, now = now, zone = zone))
+        assertEquals(now, termEndSessionTime(lateTerm(), occurrence(1, 0, 5, day = 15, isWakeCheck = true), now, zone))
+    }
+
+    @Test
+    fun `タームを終了する流れの途中はそのタームの鳴動画面を開かない`() {
+        assertFalse(shouldOpenRingingScreen(occurrence(1, 7, 0), endTermFlowAlarmId = 1))
+        // 別のタームが鳴っている、または流れの外なら開く
+        assertTrue(shouldOpenRingingScreen(occurrence(2, 7, 0), endTermFlowAlarmId = 1))
+        assertTrue(shouldOpenRingingScreen(occurrence(1, 7, 0), endTermFlowAlarmId = null))
     }
 }

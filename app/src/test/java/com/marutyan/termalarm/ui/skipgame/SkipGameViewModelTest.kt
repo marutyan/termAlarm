@@ -1,6 +1,7 @@
 package com.marutyan.termalarm.ui.skipgame
 
 import com.marutyan.termalarm.alarm.FakeScheduleStore
+import com.marutyan.termalarm.alarm.RingingOccurrence
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.FakeAlarmDao
 import com.marutyan.termalarm.data.FakeAppSettingsDao
@@ -27,6 +28,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.random.Random
 
 // 端末の時刻形式はJVMのテストでは取り出せないため、固定の形式を渡す
@@ -48,6 +52,8 @@ class SkipGameViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        // 最後に出した種類はプロセス内で引き継ぐため、前のテストの出題が次のテストの1問目に影響しないよう消す
+        SkipGameViewModel.lastQuestionType = null
         alarmDao = FakeAlarmDao()
         alarmRepository = AlarmRepository(alarmDao)
         settingsDao = FakeAppSettingsDao()
@@ -455,5 +461,85 @@ class SkipGameViewModelTest {
             viewModel.submitAnswer(q.correctAnswer)
         }
         assertEquals(listOf(5, 6, 7), lengths)
+    }
+
+    // 鳴動の回ごとにViewModelを作り直しても、前の回で最後に出した種類を次の回の1問目に続けて出さない
+    @Test
+    fun `前の鳴動で最後に出した種類を次の鳴動の1問目に続けて出さない`() = runTest {
+        val id = addHardSchedule()
+        settingsRepository.update {
+            AppSettings(enabledGames = setOf(GameType.ARITHMETIC, GameType.TRANSCRIBE, GameType.COLOR_WORD))
+        }
+
+        repeat(30) { seed ->
+            val first = SkipGameViewModel(
+                repository = alarmRepository,
+                alarmId = id,
+                hasShakeSensor = false,
+                occurrenceIndex = 0,
+                random = Random(seed),
+                settingsRepository = settingsRepository,
+                timePattern = { TEST_TIME_PATTERN },
+            )
+            advanceUntilIdle()
+            val lastTypeOfFirst = first.uiState.question!!.type
+
+            val next = SkipGameViewModel(
+                repository = alarmRepository,
+                alarmId = id,
+                hasShakeSensor = false,
+                occurrenceIndex = 1,
+                // 同じ乱数の列にして、前の種類を覚えていなければ同じ種類が出やすい条件にする
+                random = Random(seed),
+                settingsRepository = settingsRepository,
+                timePattern = { TEST_TIME_PATTERN },
+            )
+            advanceUntilIdle()
+
+            assertNotEquals("seed=$seed", lastTypeOfFirst, next.uiState.question!!.type)
+        }
+    }
+
+    // 22:00〜23:50のタームの二度寝チェックが日をまたいだ0:05に鳴り、そこから終了したとき、
+    // いまの時刻(9/15)ではなく、チェックの元のセッション(9/14)を終える。今夜のセッションを飛ばさない
+    @Test
+    fun `日をまたいだ二度寝チェックから終了すると元のセッションを終える`() = runTest {
+        val zone = ZoneId.systemDefault()
+        val id = alarmRepository.add(
+            AlarmSchedule(
+                id = 0L,
+                startMinutes = 22 * 60,
+                endMinutes = 23 * 60 + 50,
+                startIntervalMinutes = 10,
+                endIntervalMinutes = 10,
+                repeatDays = DayOfWeek.entries.toSet(),
+                label = "夜",
+                enabled = true,
+                challengeTiming = ChallengeTiming.END_ONLY,
+                challenge = ChallengeLevel.EASY,
+                wakeCheck = true,
+            ),
+        )
+        val wakeCheckAt = ZonedDateTime.of(2026, 9, 15, 0, 5, 0, 0, zone)
+        val ringing = RingingOccurrence(id, wakeCheckAt.toInstant().toEpochMilli(), isWakeCheck = true)
+        val scheduleStore = FakeScheduleStore(alarmRepository, now = { wakeCheckAt.plusMinutes(1) })
+
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = false,
+            occurrenceIndex = null,
+            settingsRepository = settingsRepository,
+            scheduleStore = scheduleStore,
+            timePattern = { TEST_TIME_PATTERN },
+            ringingOccurrence = { ringing },
+        )
+        advanceUntilIdle()
+        repeat(viewModel.uiState.totalQuestions) {
+            viewModel.submitAnswer(viewModel.uiState.question!!.correctAnswer)
+        }
+        advanceUntilIdle()
+
+        assertEquals(LocalDate.of(2026, 9, 14), alarmRepository.getById(id)!!.skippedSessionStart)
     }
 }

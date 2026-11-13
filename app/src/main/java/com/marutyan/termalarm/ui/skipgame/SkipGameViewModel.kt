@@ -9,11 +9,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.marutyan.termalarm.alarm.AlarmSchedulerStore
+import com.marutyan.termalarm.alarm.RingingOccurrence
 import com.marutyan.termalarm.alarm.RingingService
+import com.marutyan.termalarm.alarm.termEndSessionTime
 import com.marutyan.termalarm.alarm.ScheduleStore
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.data.SettingsRepository
+import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.AppSettings
 import com.marutyan.termalarm.domain.GameQuestion
 import com.marutyan.termalarm.domain.GameType
@@ -90,6 +93,8 @@ class SkipGameViewModel(
     private val settingsRepository: SettingsRepository? = null,
     scheduleStore: ScheduleStore? = null,
     private val timePattern: () -> String = { clockTimePattern(false) },
+    // いま鳴っている回。タームを終了させるとき、終わらせるセッションをこの回から決める。テストでは差し替える
+    private val ringingOccurrence: () -> RingingOccurrence? = { RingingService.currentRinging.value?.occurrence },
 ) : ViewModel() {
 
     // PendingIntent発行やRoomアクセスにはApplication Contextで十分なため、生成時点で切り替えて保持する
@@ -113,6 +118,9 @@ class SkipGameViewModel(
     // 全問正解の処理を始めたか。決定の連打でターム終了が2回走らないようにする
     private var isCompleting = false
 
+    // 読み込んだターム。タームを終了させるときに、鳴っている回のセッションを求めるために使う。消されていればnull
+    private var schedule: AlarmSchedule? = null
+
     // 出題できる種類。1つも無い設定（センサーの無い端末で振るだけ等）でも出題が止まらないよう計算にする
     private val allowedTypes: Set<GameType>
         get() = playableGameTypes(enabledGames, hasAccelerometer).ifEmpty { setOf(GameType.ARITHMETIC) }
@@ -120,6 +128,7 @@ class SkipGameViewModel(
     init {
         viewModelScope.launch {
             val schedule = repository.getById(alarmId)
+            this@SkipGameViewModel.schedule = schedule
             val settingsRepo = settingsRepository ?: appContext?.let { Repositories.settings(it) }
             val settings = settingsRepo?.observe()?.first() ?: AppSettings()
             enabledGames = settings.enabledGames
@@ -183,17 +192,18 @@ class SkipGameViewModel(
 
     // 新しい問題と、出題ごとに一意な番号をそろえて入れる。問題の差し替えは必ずここを通す。
     // 今出ている問題の種類を「前の種類」として渡し、不正解の出し直しも含めて同じ種類を続けない。
+    // まだ出していない1問目は、前の鳴動で最後に出した種類を「前の種類」にし、回をまたいでも続けない。
     // 問題番号は、呼び出し側が先に進めたcurrentQuestionIndexを使う
-    private fun SkipGameUiState.withNewQuestion(): SkipGameUiState =
-        copy(
-            question = generateGameQuestion(
-                random = random,
-                allowedTypes = allowedTypes,
-                previousType = question?.type,
-                questionIndex = currentQuestionIndex,
-            ),
-            questionId = questionId + 1,
+    private fun SkipGameUiState.withNewQuestion(): SkipGameUiState {
+        val next = generateGameQuestion(
+            random = random,
+            allowedTypes = allowedTypes,
+            previousType = question?.type ?: lastQuestionType,
+            questionIndex = currentQuestionIndex,
         )
+        lastQuestionType = next.type
+        return copy(question = next, questionId = questionId + 1)
+    }
 
     /**
      * ユーザーの回答を判定する。
@@ -209,8 +219,11 @@ class SkipGameViewModel(
                 isCompleting = true
                 viewModelScope.launch {
                     if (isTermEndScenario) {
-                        // 保存と予約の入れ直し、曜日なしタームのオフまでを1か所へ任せる
-                        scheduleStore?.endSession(alarmId, ZonedDateTime.now())
+                        // 保存と予約の入れ直し、曜日なしタームのオフまでを1か所へ任せる。
+                        // このタームが鳴っていれば、いまの時刻ではなく鳴っている回のセッションを終える
+                        val now = ZonedDateTime.now()
+                        val endAt = schedule?.let { termEndSessionTime(it, ringingOccurrence(), now) } ?: now
+                        scheduleStore?.endSession(alarmId, endAt)
                         // 鳴動画面の「タームを終了」から来たときは、まだ鳴っている。ミッションに正解したので、正解として止める
                         appContext?.let { RingingService.stopTermIfRinging(it, alarmId, StopMethod.CHALLENGE) }
                     }
@@ -245,6 +258,14 @@ class SkipGameViewModel(
      */
     fun consumeFailureNotice() {
         uiState = uiState.copy(justFailed = false)
+    }
+
+    companion object {
+        /**
+         * このプロセスで最後に出した問題の種類。鳴動の回ごとにViewModelを作り直しても、前の回と同じ種類を続けないために持つ。
+         * 保存はしない。プロセスが終われば忘れてよい。ViewModelはメインスレッドからだけ触る。
+         */
+        internal var lastQuestionType: GameType? = null
     }
 }
 
