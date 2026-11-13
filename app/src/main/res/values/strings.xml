@@ -7,6 +7,8 @@
     <string name="ringing_notification_title">アラーム</string>
     <!-- 鳴動画面: 停止ボタン -->
     <string name="ringing_stop">停止</string>
+    <!-- 問題を出す回の鳴動通知のボタン。通知から止めるとミッションを飛ばせるため、停止の代わりに置く -->
+    <string name="ringing_open_screen">鳴動画面を開く</string>
     <string name="ringing_skip_today">このタームを終了</string>
     <!-- 鳴動画面: 残り鳴動回数の表示。現在鳴っている回は含めない(docs/SPEC.md「追記」参照) -->
     <!-- 鳴動画面: 次回の鳴動時刻の表示 -->

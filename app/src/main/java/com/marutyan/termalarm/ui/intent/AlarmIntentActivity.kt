@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.marutyan.termalarm.MainActivity
 import com.marutyan.termalarm.alarm.AlarmScheduler
+import com.marutyan.termalarm.alarm.RingingActivity
 import com.marutyan.termalarm.alarm.RingingService
 import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.domain.AlarmSchedule
@@ -33,17 +34,28 @@ class AlarmIntentActivity : ComponentActivity() {
             AlarmClock.ACTION_SHOW_ALARMS -> openMain(deepLinkAlarmId = null)
             // SEARCH_MODEは扱わない。鳴っているアラームを止めるだけの単純な動作にする
             // (実装が重くなるため。docs/SPEC.mdでも許容されている簡略化)
-            AlarmClock.ACTION_DISMISS_ALARM -> {
-                startService(RingingService.stopIntent(this))
-                finish()
-            }
-            AlarmClock.ACTION_SNOOZE_ALARM -> {
-                // スヌーズは作らないため、その回を止めるだけにする(docs/SPEC.md「スヌーズ」)
-                startService(RingingService.stopIntent(this))
-                finish()
-            }
+            AlarmClock.ACTION_DISMISS_ALARM -> stopRingingOrOpenScreen()
+            // スヌーズは作らないため、その回を止めるだけにする(docs/SPEC.md「スヌーズ」)。
+            // 止める扱いなので、問題を出す回ではDISMISSと同じく止めずに鳴動画面を開く
+            AlarmClock.ACTION_SNOOZE_ALARM -> stopRingingOrOpenScreen()
             else -> finish()
         }
+    }
+
+    /**
+     * 外部アプリからの停止要求を処理する。問題を出さない回は今までどおり止める。
+     * 問題を出す回(読み込み中で分からない回を含む)は止めずに鳴動画面を開き、その場でミッションに答えられるようにする。
+     * 止めてしまうとミッションを飛ばせ、何もしないと利用者は止まらない理由が分からないため。
+     * サービス側も正解以外の要求では問題を出す回を止めないので、ここでの判定が古くても飛ばされることはない。
+     */
+    private fun stopRingingOrOpenScreen() {
+        val ringing = RingingService.currentRinging.value
+        if (ringing != null && ringing.requiresChallenge != false) {
+            startActivity(RingingActivity.launchIntent(this, ringing.occurrence))
+        } else {
+            startService(RingingService.stopIntent(this))
+        }
+        finish()
     }
 
     // SET_ALARMを処理する。時刻の指定が無ければ編集画面を開く(純正と同じ挙動)。
