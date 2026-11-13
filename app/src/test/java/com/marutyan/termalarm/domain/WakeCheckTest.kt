@@ -83,25 +83,35 @@ class WakeCheckTest {
         assertTrue(shouldPerformWakeCheck(weekly, at(8, 0)))
         assertEquals(0, remainingOccurrenceCount(weekly, at(8, 0)))
     }
+
+    // 8:05に二度寝チェックを予約済みのターム
+    private fun pendingAt0805(wakeCheck: Boolean = true) =
+        term(wakeCheck = wakeCheck).copy(pendingWakeCheckAt = at(8, 5).toInstant().toEpochMilli())
+
     @Test
     fun `保存した確認の時刻がまだ来ていなければ再起動の後に戻す`() {
-        val now = at(8, 3)
-        val pending = at(8, 5).toInstant().toEpochMilli()
-        assertTrue(shouldRestoreWakeCheck(pending, now))
+        assertTrue(shouldRestoreWakeCheck(pendingAt0805(), at(8, 3)))
     }
 
     @Test
     fun `保存した確認の時刻を過ぎていれば戻さない`() {
         // 電源が切れていた間に過ぎた確認を後から鳴らすと、起きている利用者を驚かせる
-        val now = at(8, 10)
-        val pending = at(8, 5).toInstant().toEpochMilli()
-        assertFalse(shouldRestoreWakeCheck(pending, now))
+        assertFalse(shouldRestoreWakeCheck(pendingAt0805(), at(8, 10)))
     }
 
     @Test
     fun `保存した確認の時刻ちょうどは過ぎた扱いで戻さない`() {
-        val pending = at(8, 5).toInstant().toEpochMilli()
-        assertFalse(shouldRestoreWakeCheck(pending, at(8, 5)))
-        assertTrue(shouldRestoreWakeCheck(pending, at(8, 5).minusNanos(1_000_000)))
+        assertFalse(shouldRestoreWakeCheck(pendingAt0805(), at(8, 5)))
+        assertTrue(shouldRestoreWakeCheck(pendingAt0805(), at(8, 5).minusNanos(1_000_000)))
+    }
+
+    @Test
+    fun `予約の後に二度寝チェックを切っていれば時刻が先でも戻さない`() {
+        assertFalse(shouldRestoreWakeCheck(pendingAt0805(wakeCheck = false), at(8, 3)))
+    }
+
+    @Test
+    fun `保存した確認の時刻が無ければ戻さない`() {
+        assertFalse(shouldRestoreWakeCheck(term(), at(8, 3)))
     }
 }

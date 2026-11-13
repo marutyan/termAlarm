@@ -395,7 +395,9 @@ class SkipGameViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.isSuccess)
-        assertEquals(listOf(id), scheduleStore.rescheduled + scheduleStore.cancelled)
+        // 曜日を指定したタームなので、1回の終了で次回を1回入れ直し、二度寝チェックを1回取り消す
+        assertEquals(listOf(id), scheduleStore.rescheduled)
+        assertEquals(listOf(id), scheduleStore.cancelled)
     }
 
     // 正解で次へ進むときも、不正解で出し直すときも、直前と同じ種類を出さない
