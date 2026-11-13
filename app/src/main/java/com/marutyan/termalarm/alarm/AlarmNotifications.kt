@@ -16,9 +16,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * 鳴る前に通知欄へ出す「次のアラーム」。純正の時計アプリと同じく、次にいつ鳴るかを通知欄で確認でき、
- * 展開するとその場で操作できるようにする。純正が1回分の解除しか出せないのに対し、
- * このアプリは時間帯（ターム）で鳴らすため、残りの回数と「このタームを終了」を載せる。
+ * 鳴る前に通知欄へ出す「次のアラーム」。純正の時計アプリと同じく、次にいつ鳴るかを通知欄で確認できるようにする。
+ * このアプリは時間帯（ターム）で鳴らすため、そのタームで残っている回数も載せる。
+ * 「タームを終了」は通知からは行わず、アプリを開いたときだけ実行できる（docs/SPEC.md「『タームを終了』」）。
  *
  * いつ出すか・いつ消すかはAlarmSchedulerが一手に決め、ここは組み立てと掲示だけを担う。
  */
@@ -36,7 +36,7 @@ object AlarmNotifications {
     private const val CHANNEL_ID = "upcoming"
 
     /** 次の鳴動時刻を通知欄へ出す。同じアラームへ出し直すと内容が置き換わる */
-    fun postUpcoming(context: Context, schedule: AlarmSchedule, next: ZonedDateTime, now: ZonedDateTime) {
+    fun postUpcoming(context: Context, schedule: AlarmSchedule, next: ZonedDateTime) {
         if (!NotificationPermission.isGranted(context)) return
 
         val builder = NotificationCompat.Builder(context, ensureChannel(context))

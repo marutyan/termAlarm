@@ -128,9 +128,21 @@ class AlarmRepositoryTest {
 
         val today = LocalDate.of(2024, 1, 3)
         val now = ZonedDateTime.of(today, LocalTime.of(8, 0), TOKYO)
-        repository.endTodaySession(id, now)
+        repository.endTodaySession(id, now, now)
 
         assertEquals(today, repository.getById(id)?.skippedSessionStart)
+    }
+
+    @Test
+    fun `曜日なしタームの当日終了はオフにして保存し、保存した内容を返す`() = runTest {
+        val repository = AlarmRepository(FakeAlarmDao())
+        val id = repository.add(schedule(startMinutes = 7 * 60, endMinutes = 9 * 60))
+
+        val now = ZonedDateTime.of(LocalDate.of(2024, 1, 3), LocalTime.of(8, 0), TOKYO)
+        val returned = repository.endTodaySession(id, now, now)
+
+        assertEquals(false, repository.getById(id)?.enabled)
+        assertEquals(repository.getById(id), returned)
     }
 
     @Test
@@ -143,7 +155,7 @@ class AlarmRepositoryTest {
         val monday = LocalDate.of(2024, 1, 1)
         val tuesday = monday.plusDays(1)
         val now = ZonedDateTime.of(tuesday, LocalTime.of(0, 15), TOKYO)
-        repository.endTodaySession(id, now)
+        repository.endTodaySession(id, now, now)
 
         assertEquals(monday, repository.getById(id)?.skippedSessionStart)
     }
@@ -151,7 +163,8 @@ class AlarmRepositoryTest {
     @Test
     fun `存在しないidへの当日終了は何も起きない`() = runTest {
         val repository = AlarmRepository(FakeAlarmDao())
-        repository.endTodaySession(999L, ZonedDateTime.now(TOKYO))
+        val now = ZonedDateTime.now(TOKYO)
+        assertNull(repository.endTodaySession(999L, now, now))
         assertNull(repository.getById(999L))
     }
 }

@@ -5,16 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
-import com.marutyan.termalarm.data.Repositories
-import com.marutyan.termalarm.domain.nextTrigger
 import com.marutyan.termalarm.notification.runAsync
+import java.time.Instant
+import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
  * AlarmSchedulerが登録したPendingIntentの受け口
  * （マニフェストでexported=falseにしているため他アプリからは起動できない）。
- * actionの無い予約が鳴動、ACTION_UPCOMINGが事前通知の掲示、ACTION_END_SESSIONが
- * 事前通知の「このタームを終了」に対応する。
+ * actionの無い予約が鳴動、ACTION_UPCOMINGが事前通知の掲示、ACTION_WAKE_CHECKが二度寝チェックの鳴動に対応する。
  * 鳴動そのものはRingingServiceへ委ね、ここでは端末を起こしてサービスを起動するだけに留める。
  */
 class AlarmTriggerReceiver : BroadcastReceiver() {
@@ -24,16 +23,10 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
 
         // Receiverが受け取るContextは短命なので、アプリ全体のものへ持ち替える
         val appContext = context.applicationContext
-        when (intent.action) {
-            // 鳴動の2時間前。予約し直せば事前通知の掲示までAlarmSchedulerが面倒を見る
-            ACTION_UPCOMING -> {
-                runAsync { AlarmScheduler.reschedule(appContext, id) }
-                return
-            }
-            ACTION_END_SESSION -> {
-                runAsync { endSession(appContext, id) }
-                return
-            }
+        // 鳴動の2時間前。予約し直せば事前通知の掲示までAlarmSchedulerが面倒を見る
+        if (intent.action == ACTION_UPCOMING) {
+            runAsync { AlarmScheduler.reschedule(appContext, id) }
+            return
         }
 
         // 二度寝チェックは通常の鳴動と同じ流れで鳴らす。止めたときに
@@ -53,7 +46,9 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
         // 強制停止された、といったときに鎖が切れ、そのタームが二度と鳴らなくなる。
         // 二度寝チェックは範囲の外の1回なので、ここでは次を予約しない
         if (!isWakeCheck) {
-            runAsync { AlarmScheduler.scheduleNextBeforeRinging(appContext, id) }
+            // 端末の時計が少し戻っても同じ回を二重に予約しないよう、発火した回の予定時刻も基準に渡す
+            val firedAt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(triggerAtMillis), ZoneId.systemDefault())
+            runAsync { AlarmScheduler.scheduleNextBeforeRinging(appContext, id, firedAt) }
         }
 
         val serviceIntent = Intent(context, RingingService::class.java).apply {
@@ -62,12 +57,5 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
             putExtra(EXTRA_IS_WAKE_CHECK, isWakeCheck)
         }
         ContextCompat.startForegroundService(context, serviceIntent)
-    }
-
-    // 事前通知から当日のタームを終了する。まだ鳴っていないため、次の鳴動予定をそのタームの代表時刻として渡す
-    private suspend fun endSession(context: Context, id: Long) {
-        val schedule = Repositories.alarm(context).getById(id) ?: return
-        val next = nextTrigger(schedule, ZonedDateTime.now()) ?: return
-        AlarmScheduler.onSessionEnded(context, id, next)
     }
 }

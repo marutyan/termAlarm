@@ -1,7 +1,7 @@
 package com.marutyan.termalarm.data
 
 import com.marutyan.termalarm.domain.AlarmSchedule
-import com.marutyan.termalarm.domain.sessionStartDate
+import com.marutyan.termalarm.domain.scheduleAfterSessionEnd
 import java.time.ZonedDateTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -27,11 +27,16 @@ class AlarmRepository(private val dao: AlarmDao) {
 
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
 
-    // 「今日はもう止める」を実行する。nowが属するセッションの開始日をskippedSessionStartに書き込み、
-    // そのセッションの残りの鳴動をすべて対象外にする（次のセッションは通常どおり予約される、docs/SPEC.md「当日終了の導線」）。
-    // 対象idのアラームが存在しない場合は何もしない。
-    suspend fun endTodaySession(id: Long, now: ZonedDateTime) {
-        val schedule = getById(id) ?: return
-        update(schedule.copy(skippedSessionStart = sessionStartDate(schedule, now)))
+    /**
+     * 「タームを終了」を保存する。atが属するセッションの残りの鳴動をすべて対象外にし、
+     * 曜日を指定していないタームでもう鳴る回が無ければオフにする（docs/SPEC.md「『タームを終了』」）。
+     * 規則は[scheduleAfterSessionEnd]が持ち、ここは読み込みと保存だけを行う。
+     * 保存した後のタームを返す。対象idのアラームが存在しない場合は何もせずnullを返す。
+     */
+    suspend fun endTodaySession(id: Long, at: ZonedDateTime, now: ZonedDateTime): AlarmSchedule? {
+        val schedule = getById(id) ?: return null
+        val ended = scheduleAfterSessionEnd(schedule, at, now)
+        update(ended)
+        return ended
     }
 }

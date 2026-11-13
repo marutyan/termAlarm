@@ -56,7 +56,12 @@ class AlarmIntentActivity : ComponentActivity() {
         }
         val hour = intent.getIntExtra(AlarmClock.EXTRA_HOUR, 0)
         val minute = intent.getIntExtra(AlarmClock.EXTRA_MINUTES, 0)
-        val totalMinutes = hour * 60 + minute
+        // 範囲外の時刻は保存しない。他のアプリから任意の値が届き、そのまま保存すると
+        // 鳴動時刻の計算が1日の範囲を外れる
+        val totalMinutes = setAlarmMinutesOfDay(hour, minute) ?: run {
+            finish()
+            return
+        }
         val schedule = AlarmSchedule(
             id = 0L,
             startMinutes = totalMinutes,
@@ -97,6 +102,15 @@ class AlarmIntentActivity : ComponentActivity() {
         // TermAlarmNavHostのROUTE_EDIT(idなし)と同じ「新規作成」を表す値
         private const val NEW_ALARM_ID = -1L
     }
+}
+
+/**
+ * SET_ALARMで受け取った時と分を、0:00からの経過分に直す。
+ * 時が0〜23、分が0〜59の範囲に無ければnullを返す。外部から届く値なので範囲を確かめてから使う。
+ */
+internal fun setAlarmMinutesOfDay(hour: Int, minute: Int): Int? {
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return hour * 60 + minute
 }
 
 // SET_ALARMのEXTRA_DAYSはjava.util.Calendarの曜日定数(日曜=1)の配列で渡されるため、

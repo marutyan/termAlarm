@@ -137,6 +137,28 @@ fun isOneShotSessionFinished(schedule: AlarmSchedule, now: ZonedDateTime): Boole
 }
 
 /**
+ * 鳴り始めた回の次に予約する1回を返す。
+ * 基準は「今」と「発火した回の予定時刻」の遅い方にする。端末の時計が少し戻ると「今」が
+ * 予定時刻より前になり、[nextTrigger]が鳴っている回そのものを返して同じ回を二重に予約してしまうため。
+ */
+fun nextTriggerAfterFiring(schedule: AlarmSchedule, firedAt: ZonedDateTime, now: ZonedDateTime): ZonedDateTime? {
+    val base = if (firedAt.isAfter(now)) firedAt else now
+    return nextTrigger(schedule, base)
+}
+
+/**
+ * 「タームを終了」を当てた後のタームを返す。保存はしない。
+ * atが属するセッションを飛ばす印を付け、曜日を指定していないタームでもう鳴る回が無ければオフにする。
+ * どの画面から終了させても、またテスト用の差し替えでも同じ規則を通すため、ここだけで決める
+ * （docs/SPEC.md「『タームを終了』」）。
+ * どのセッションを終えるかはat（鳴っている回や画面を開いた時刻）で、まだ鳴る回が残っているかはnowで判定する。
+ */
+fun scheduleAfterSessionEnd(schedule: AlarmSchedule, at: ZonedDateTime, now: ZonedDateTime): AlarmSchedule {
+    val skipped = schedule.copy(skippedSessionStart = sessionStartDate(schedule, at))
+    return if (isOneShotSessionFinished(skipped, now)) skipped.copy(enabled = false) else skipped
+}
+
+/**
  * atで鳴っている回より後に残っている、そのセッション内の鳴動回数（現在鳴っている回は含めない）。
  * 例: 7:00〜9:00・5分間隔（全25回）で7:05（2回目）が鳴っている場合、7:10〜9:00の23回を返す。
  * 鳴動画面の「あと23回」表示と、「今日はもう止める」でキャンセルする対象回数に使う

@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.marutyan.termalarm.alarm.AlarmScheduler
+import com.marutyan.termalarm.alarm.AlarmSchedulerStore
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.domain.AlarmSchedule
@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 当日分のターム鳴動を終了する確認ポップアップComposable。
- * 対象タームの時刻範囲と残り回数を表示し、出題設定時はミニゲームへ遷移、非出題時は直接AlarmRepository.endTodaySessionを実行する。
+ * 対象タームの時刻範囲と残り回数を表示し、出題設定時はミニゲームへ遷移、非出題時はその場でScheduleStore.endSessionを実行する。
  */
 @Composable
 fun TermEndDialog(
@@ -58,6 +58,8 @@ fun TermEndDialog(
     onStartChallenge: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
+    // 終了の保存と予約の入れ直しを対にして行う窓口。他の画面と同じ経路を通す
+    val scheduleStore = remember(context) { AlarmSchedulerStore(context) }
     val coroutineScope = rememberCoroutineScope()
     val remainingCount = remember(schedule, now) {
         remainingOccurrenceCount(schedule, now)
@@ -188,7 +190,7 @@ fun TermEndDialog(
                                         } else {
                                             coroutineScope.launch {
                                                 // 保存だけだと、既に入っている今日の次の1回がそのまま鳴る
-                                                AlarmScheduler.onSessionEnded(context, schedule.id, now)
+                                                scheduleStore.endSession(schedule.id, now)
                                                 onDismiss()
                                             }
                                         }
