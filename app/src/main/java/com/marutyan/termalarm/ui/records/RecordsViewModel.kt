@@ -3,8 +3,9 @@ package com.marutyan.termalarm.ui.records
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.marutyan.termalarm.alarm.RingingOccurrence
+import com.marutyan.termalarm.alarm.RingingService
 import com.marutyan.termalarm.data.AlarmRepository
-import com.marutyan.termalarm.data.SettingsRepository
 import com.marutyan.termalarm.data.WakeRecordRepository
 import com.marutyan.termalarm.ui.common.clockTimePattern
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
@@ -85,17 +85,17 @@ data class RecordsUiState(
  * 記録画面のビジネスロジックと状態管理を担当するViewModel。
  * WakeRecordRepositoryからセッション記録を、AlarmRepositoryからタームの設定を取得し、指標やグラフデータを算出する。
  *
- * [settingsRepository]からは自動消音までの分数を読み、進行中の判定の上限に使う。
- * nullなら設定を読めないものとして、上限を置かずに最後の回の記録が書かれるまで進行中とする。
+ * [ringingOccurrence]はいま鳴っている回（何も鳴っていなければnull）を流すFlow。範囲の終了時刻を過ぎたセッションは、
+ * その回が鳴っている間だけ進行中とする。鳴り止んだら「進行中」の表示を作り直す。
  * [currentTime]は分ごとの現在時刻を流すFlow。日付が変わったら集計範囲と「今日」を、
- * 範囲が終わったら「進行中」の表示を作り直す。[clockPattern]はタームの時刻の範囲を書く書式を返す。
- * どちらもテストでは差し替える。
+ * 範囲の終了時刻を過ぎたら「進行中」の表示を作り直す。[clockPattern]はタームの時刻の範囲を書く書式を返す。
+ * いずれもテストでは差し替える。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordsViewModel(
     private val wakeRecordRepository: WakeRecordRepository,
     private val alarmRepository: AlarmRepository,
-    private val settingsRepository: SettingsRepository? = null,
+    private val ringingOccurrence: Flow<RingingOccurrence?> = RingingService.currentRinging.map { it?.occurrence },
     private val currentTime: Flow<ZonedDateTime> = currentTimeFlow(),
     private val clockPattern: () -> String = { clockTimePattern() },
 ) : ViewModel() {
@@ -157,15 +157,18 @@ class RecordsViewModel(
     }
 
     /**
-     * セッションの判定に使うタームの設定、現在時刻、自動消音までの分数をまとめて流す。
+     * セッションの判定に使うタームの設定、現在時刻、いま鳴っている回のセッションをまとめて流す。
      */
-    private fun observeSessionContext(): Flow<SessionContext> {
-        val silenceAfterMinutesFlow: Flow<Int?> =
-            settingsRepository?.observe()?.map { it.silenceAfterMinutes } ?: flowOf(null)
-        return combine(alarmRepository.observeAll(), currentTime, silenceAfterMinutesFlow) { schedules, now, silenceAfterMinutes ->
-            SessionContext(schedules.associateBy { it.id }, now, clockPattern(), silenceAfterMinutes)
+    private fun observeSessionContext(): Flow<SessionContext> =
+        combine(alarmRepository.observeAll(), currentTime, ringingOccurrence) { schedules, now, occurrence ->
+            val schedulesById = schedules.associateBy { it.id }
+            SessionContext(
+                schedulesById = schedulesById,
+                now = now,
+                clockPattern = clockPattern(),
+                ringingSession = ringingSessionOf(occurrence, schedulesById, now.zone),
+            )
         }
-    }
 
     /**
      * 判定を添えたセッションからUIStateを組み立てる。
@@ -205,14 +208,12 @@ class RecordsViewModel(
 /**
  * RecordsViewModelを生成するファクトリクラス。
  * 必要なリポジトリの依存関係を渡してViewModelをインスタンス化する。
- * settingsRepositoryを渡さないと、進行中の判定に自動消音までの分数の上限が付かない。
  */
 class RecordsViewModelFactory(
     private val wakeRecordRepository: WakeRecordRepository,
     private val alarmRepository: AlarmRepository,
-    private val settingsRepository: SettingsRepository? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        RecordsViewModel(wakeRecordRepository, alarmRepository, settingsRepository) as T
+        RecordsViewModel(wakeRecordRepository, alarmRepository) as T
 }

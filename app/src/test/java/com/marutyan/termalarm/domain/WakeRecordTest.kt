@@ -107,46 +107,57 @@ class WakeRecordTest {
     }
 
     @Test
-    fun `範囲の終了時刻より前なら進行中で、タームが分からなければ進行中ではない`() {
+    fun `範囲の終了時刻より前はタームがオンなら進行中で、オフやタームが分からなければ進行中ではない`() {
         val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
         val session = sessionOf(lastRecordedIndex = 1)
 
-        assertTrue(isSessionOngoing(session, schedule, todayAt(8, 59), silenceAfterMinutes = 5))
+        assertTrue(isSessionOngoing(session, schedule, todayAt(8, 59), ringingSession = null))
+        // 範囲の途中でスイッチを切ったら、この先鳴らないので進行中ではない
+        assertFalse(isSessionOngoing(session, schedule.copy(enabled = false), todayAt(8, 59), ringingSession = null))
         // タームが削除されて分からない場合は進行中ではないとみなす
-        assertFalse(isSessionOngoing(session, null, todayAt(8, 0), silenceAfterMinutes = 5))
+        assertFalse(isSessionOngoing(session, null, todayAt(8, 0), ringingSession = null))
     }
 
     @Test
-    fun `終了時刻を過ぎても最後の回の記録が無ければ、終了時刻と自動消音までの分数の和まで進行中`() {
-        // 7:00〜9:00を5分おき。0分から120分まで25回鳴り、最後の回のoccurrenceIndexは24
+    fun `範囲の終了時刻以降はそのセッションの回が鳴っているときだけ進行中`() {
         val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
-        val session = sessionOf(lastRecordedIndex = 23)
+        // 最後の回（occurrenceIndex 24）の記録はまだ無い
+        val session = sessionOf(lastRecordedIndex = 3)
 
-        assertTrue(isSessionOngoing(session, schedule, todayAt(9, 0), silenceAfterMinutes = 5))
-        assertTrue(isSessionOngoing(session, schedule, todayAt(9, 4), silenceAfterMinutes = 5))
-        assertFalse(isSessionOngoing(session, schedule, todayAt(9, 5), silenceAfterMinutes = 5))
-    }
-
-    @Test
-    fun `自動消音しない設定なら最後の回の記録が書かれるまで、終了時刻から24時間を上限に進行中`() {
-        val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
-
-        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 23), schedule, todayAt(8, 59).plusDays(1), silenceAfterMinutes = null))
-        // 記録が失われた場合でも、翌日の9:00には集計へ戻す
-        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 23), schedule, todayAt(9, 0).plusDays(1), silenceAfterMinutes = null))
-        // 最後の回（occurrenceIndex 24）が記録されていれば、終了時刻ちょうどから進行中ではない
-        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 24), schedule, todayAt(9, 0), silenceAfterMinutes = null))
-        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 24), schedule, todayAt(8, 59), silenceAfterMinutes = null))
+        assertTrue(isSessionOngoing(session, schedule, todayAt(9, 30), RingingSession(1L, SESSION_DATE)))
+        // 鳴っていなければ、最後の回の記録が無くても進行中ではない
+        assertFalse(isSessionOngoing(session, schedule, todayAt(9, 0), ringingSession = null))
+        // 別のタームが鳴っていても、進行中にならない
+        assertFalse(isSessionOngoing(session, schedule, todayAt(9, 30), RingingSession(2L, SESSION_DATE)))
+        // 同じタームの別の日のセッションが鳴っていても、進行中にならない
+        assertFalse(isSessionOngoing(session, schedule, todayAt(9, 30), RingingSession(1L, SESSION_DATE.plusDays(1))))
     }
 
     @Test
     fun `タームを終了したセッションは範囲の途中でも進行中ではない`() {
         val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60).copy(skippedSessionStart = SESSION_DATE)
 
-        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 3), schedule, todayAt(7, 30), silenceAfterMinutes = null))
+        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 3), schedule, todayAt(7, 30), ringingSession = null))
         // 別の日のセッションを終了していても、この日の判定には関係しない
         val otherDaySkipped = schedule.copy(skippedSessionStart = SESSION_DATE.minusDays(1))
-        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 3), otherDaySkipped, todayAt(7, 30), silenceAfterMinutes = null))
+        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 3), otherDaySkipped, todayAt(7, 30), ringingSession = null))
+    }
+
+    @Test
+    fun `前日にタームを終了した後、翌日も終了して記録が上書きされても前日は進行中に戻らない`() {
+        // 翌日（09-14）の7:30に終了したので、skippedSessionStartは09-14に上書きされている
+        val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60).copy(skippedSessionStart = SESSION_DATE.plusDays(1))
+
+        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 3), schedule, todayAt(7, 30).plusDays(1), ringingSession = null))
+    }
+
+    @Test
+    fun `最後まで記録した後に間隔を短くして回数が増えても進行中にならない`() {
+        // 5分おき（25回）で最後の回まで記録した後に、1分おき（121回）へ変えた
+        val shortened = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
+            .copy(startIntervalMinutes = 1, endIntervalMinutes = 1)
+
+        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 24), shortened, todayAt(9, 0), ringingSession = null))
     }
 
     // 2026-09-13の指定時刻
@@ -182,7 +193,7 @@ class WakeRecordTest {
             ZonedDateTime.of(LocalDate.of(2026, 9, 14), java.time.LocalTime.of(1, 0), TOKYO),
             sessionRangeEndAt(schedule, start, TOKYO),
         )
-        assertTrue(isSessionOngoing(session, schedule, ZonedDateTime.of(LocalDate.of(2026, 9, 14), java.time.LocalTime.of(0, 30), TOKYO), silenceAfterMinutes = 5))
+        assertTrue(isSessionOngoing(session, schedule, ZonedDateTime.of(LocalDate.of(2026, 9, 14), java.time.LocalTime.of(0, 30), TOKYO), ringingSession = null))
     }
 
     // 範囲だけを指定したターム。ほかの項目は判定に使わない
