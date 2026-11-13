@@ -8,7 +8,6 @@ import androidx.lifecycle.lifecycleScope
 import com.marutyan.termalarm.MainActivity
 import com.marutyan.termalarm.alarm.AlarmScheduler
 import com.marutyan.termalarm.alarm.RingingService
-import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_ALARM_ID
 import java.time.DayOfWeek
@@ -79,10 +78,8 @@ class AlarmIntentActivity : ComponentActivity() {
 
         val skipUi = intent.getBooleanExtra(AlarmClock.EXTRA_SKIP_UI, false)
         lifecycleScope.launch {
-            val repository = Repositories.alarm(applicationContext)
-            val savedId = repository.add(schedule)
-            // 作成しただけでは鳴らない。必ず次回の予約を反映する(呼び忘れると永久に鳴らない不具合になる)
-            AlarmScheduler.reschedule(applicationContext, savedId)
+            // 保存と予約を対にして行う入口を通す。画面から作るタームと同じ規則で、次回の予約まで入る
+            val savedId = AlarmScheduler.addSchedule(applicationContext, schedule)
             if (skipUi) finish() else openMain(deepLinkAlarmId = savedId)
         }
     }
