@@ -34,6 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.marutyan.termalarm.alarm.AlarmSchedulerStore
 import com.marutyan.termalarm.alarm.ScheduleStore
 import com.marutyan.termalarm.alarm.RingingActivity
+import com.marutyan.termalarm.alarm.RingingOccurrence
 import com.marutyan.termalarm.alarm.RingingService
 import com.marutyan.termalarm.alarm.termEndSessionTime
 import com.marutyan.termalarm.domain.StopMethod
@@ -62,6 +63,9 @@ fun TermEndDialog(
     modifier: Modifier = Modifier,
     onStartChallenge: (Long) -> Unit = {},
     scheduleStore: ScheduleStore? = null,
+    // 鳴動画面の「タームを終了」から来たときに鳴っていた回。終えるセッションをこの回で決める。
+    // 確認の途中で鳴動が止まっても、日をまたいだ二度寝チェックの元のセッションを終えられるようにするため
+    endTermFlowOccurrence: RingingOccurrence? = null,
 ) {
     val context = LocalContext.current.applicationContext
     // 終了の保存と予約の入れ直しを対にして行う窓口。他の画面と同じ経路を通す。
@@ -202,11 +206,11 @@ fun TermEndDialog(
                                         } else {
                                             coroutineScope.launch {
                                                 // 保存だけだと、既に入っている今日の次の1回がそのまま鳴る
-                                                // このタームが鳴っていれば、いまの時刻ではなく鳴っている回のセッションを終える。
-                                                // 日をまたいだ直後の二度寝チェックから終えたとき、今夜のセッションを飛ばさないため
+                                                // 鳴動画面から来たならその回、そうでなくてもこのタームが鳴っていれば鳴っている回の
+                                                // セッションを終える。日をまたいだ直後の二度寝チェックから終えたとき、今夜のセッションを飛ばさないため
                                                 val endAt = termEndSessionTime(
                                                     schedule,
-                                                    RingingService.currentRinging.value?.occurrence,
+                                                    endTermFlowOccurrence ?: RingingService.currentRinging.value?.occurrence,
                                                     now,
                                                 )
                                                 store.endSession(schedule.id, endAt)

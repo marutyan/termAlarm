@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
 import com.marutyan.termalarm.alarm.RingingActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -124,6 +125,18 @@ fun TermAlarmNavHost(
     val openAbout = { navController.navigate(ROUTE_ABOUT) }
     val scheduleStore = remember(context) { AlarmSchedulerStore(context.applicationContext) }
 
+    // タームを終了する流れを鳴動画面から始めたときに鳴っていた回。確認画面とミッションは、この回のセッションを終える。
+    // 流れの途中で鳴動が止まっても、日をまたいだ二度寝チェックの元のセッションを終えられるようにするため持つ。
+    // ホームのカードから始めた流れではnull
+    var endTermFlowOccurrence by rememberSaveable(stateSaver = RingingOccurrenceSaver) {
+        mutableStateOf(readEndTermFlowOccurrence((context as? Activity)?.intent))
+    }
+    // 流れが、終了・やめる・キャンセルのいずれかで終わったとき
+    val finishEndTermFlow = {
+        endTermFlowOccurrence = null
+        onEndTermFlowFinished()
+    }
+
     // 端の引っ張りで戻すとき、閉じる画面をずらす量
     val backShiftPx = rememberScreenBackShiftPx()
 
@@ -187,7 +200,11 @@ fun TermAlarmNavHost(
                         viewModel = viewModel,
                         onAddTerm = { editTarget = EditTarget(alarmId = null) },
                         onEditTerm = { id -> editTarget = EditTarget(alarmId = id) },
-                        onEndTodayTerm = { id -> termEndAlarmId = id },
+                        onEndTodayTerm = { id ->
+                            // ホームから始めた流れは、鳴動画面の回を基準にしない
+                            endTermFlowOccurrence = null
+                            termEndAlarmId = id
+                        },
                         onOpenSettings = openSettings,
                         onOpenPrivacyPolicy = openPrivacyPolicy,
                         onOpenAbout = openAbout,
@@ -211,7 +228,7 @@ fun TermAlarmNavHost(
                         val target = repository.getById(alarmId)
                         if (target == null || target.isSingleAlarm) {
                             termEndAlarmId = null
-                            onEndTermFlowFinished()
+                            finishEndTermFlow()
                             RingingActivity.openIfRinging(context, alarmId)
                         }
                     }
@@ -222,12 +239,13 @@ fun TermAlarmNavHost(
                             TermEndDialog(
                                 schedule = targetSchedule,
                                 now = ZonedDateTime.now(),
+                                endTermFlowOccurrence = endTermFlowOccurrence,
                                 onDismiss = {
                                     // ミッションへ進むときもこの後に呼ばれるが、そのときは先にonStartChallengeが
                                     // termEndAlarmIdを消している。流れはまだ続くので、終わった合図は送らない
                                     if (termEndAlarmId != null) {
                                         termEndAlarmId = null
-                                        onEndTermFlowFinished()
+                                        finishEndTermFlow()
                                     }
                                 },
                                 onStartChallenge = { challengeAlarmId ->
@@ -357,13 +375,25 @@ fun TermAlarmNavHost(
                     popExitTransition = { screenCloseExit() },
                 ) { backStackEntry ->
                     val alarmId = backStackEntry.arguments?.getLong(ARG_ALARM_ID) ?: return@composable
-                    val viewModel: SkipGameViewModel = viewModel(factory = SkipGameViewModelFactory(repository, context, alarmId, hasShakeSensor))
+                    val viewModel: SkipGameViewModel = viewModel(
+                        factory = SkipGameViewModelFactory(
+                            repository = repository,
+                            context = context,
+                            alarmId = alarmId,
+                            hasShakeSensor = hasShakeSensor,
+                            endTermFlowOccurrence = endTermFlowOccurrence,
+                        ),
+                    )
                     // 正解して終えたときも、キャンセルや戻るでやめたときもここを通る。
-                    // やめたときは確認画面の「やめる」と同じく、鳴っていれば止められるよう鳴動画面へ戻す
+                    // やめたときは確認画面の「やめる」と同じく、鳴っていれば止められるよう鳴動画面へ戻す。
+                    // 戻る操作と正解がほぼ同時に届くと2回呼ばれ、2回戻って下の画面まで閉じてしまう。
+                    // 前面に出ている間(RESUMED)だけ受け付け、閉じ始めた後の2回目は無視する
                     val closeGame = {
-                        if (!viewModel.uiState.isSuccess) RingingActivity.openIfRinging(context, alarmId)
-                        onEndTermFlowFinished()
-                        navController.popBackStack()
+                        if (backStackEntry.lifecycle.currentState == Lifecycle.State.RESUMED) {
+                            if (!viewModel.uiState.isSuccess) RingingActivity.openIfRinging(context, alarmId)
+                            finishEndTermFlow()
+                            navController.popBackStack()
+                        }
                     }
                     BackHandler { closeGame() }
                     SkipGameScreen(viewModel = viewModel, onClose = { closeGame() })

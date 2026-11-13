@@ -432,10 +432,26 @@ class RingingSessionTest {
     }
 
     @Test
-    fun `タームを終了する流れの途中はそのタームの鳴動画面を開かない`() {
-        assertFalse(shouldOpenRingingScreen(occurrence(1, 7, 0), endTermFlowAlarmId = 1))
-        // 別のタームが鳴っている、または流れの外なら開く
-        assertTrue(shouldOpenRingingScreen(occurrence(2, 7, 0), endTermFlowAlarmId = 1))
-        assertTrue(shouldOpenRingingScreen(occurrence(1, 7, 0), endTermFlowAlarmId = null))
+    fun `タームを終了する流れの途中は流れを始めた回の鳴動画面を開かない`() {
+        assertFalse(shouldOpenRingingScreen(occurrence(1, 7, 0), endTermFlow = occurrence(1, 7, 0)))
+        // 別のタームや同じタームの次の回が鳴っている、または流れの外なら開く
+        assertTrue(shouldOpenRingingScreen(occurrence(2, 7, 0), endTermFlow = occurrence(1, 7, 0)))
+        assertTrue(shouldOpenRingingScreen(occurrence(1, 7, 5), endTermFlow = occurrence(1, 7, 0)))
+        assertTrue(shouldOpenRingingScreen(occurrence(1, 7, 0), endTermFlow = null))
+    }
+
+    @Test
+    fun `流れを始めた回が鳴っている間だけタームを終了する流れの目印を残す`() {
+        assertTrue(keepsEndTermFlowMark(occurrence(1, 22, 0), ringing = occurrence(1, 22, 0)))
+        // 自動消音などで止まった、または翌朝の回に替わったら消す。残すと翌朝に前夜の確認画面が出る
+        assertFalse(keepsEndTermFlowMark(occurrence(1, 22, 0), ringing = null))
+        assertFalse(keepsEndTermFlowMark(occurrence(1, 22, 0), ringing = occurrence(1, 22, 0, day = 15)))
+        assertFalse(keepsEndTermFlowMark(endTermFlow = null, ringing = occurrence(1, 22, 0)))
+    }
+
+    @Test
+    fun `通常アラームの鳴動画面にはタームを終了のカードを出さない`() {
+        assertFalse(showsEndTermCard(morningTerm().copy(endMinutes = 7 * 60)))
+        assertTrue(showsEndTermCard(morningTerm()))
     }
 }

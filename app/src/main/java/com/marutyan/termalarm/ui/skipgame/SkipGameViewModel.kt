@@ -95,6 +95,8 @@ class SkipGameViewModel(
     private val timePattern: () -> String = { clockTimePattern(false) },
     // いま鳴っている回。タームを終了させるとき、終わらせるセッションをこの回から決める。テストでは差し替える
     private val ringingOccurrence: () -> RingingOccurrence? = { RingingService.currentRinging.value?.occurrence },
+    // タームを読めなかったときに例外を残す先。JVMのテストではandroid.util.Logを呼べないため差し替える
+    private val logLoadFailure: (Throwable) -> Unit = { Log.e(LOG_TAG, "タームを読めなかったため既定の1問を出す", it) },
 ) : ViewModel() {
 
     // PendingIntent発行やRoomアクセスにはApplication Contextで十分なため、生成時点で切り替えて保持する
@@ -121,13 +123,26 @@ class SkipGameViewModel(
     // 読み込んだターム。タームを終了させるときに、鳴っている回のセッションを求めるために使う。消されていればnull
     private var schedule: AlarmSchedule? = null
 
+    // 画面に出している鳴動の回(0始まり)と時刻。同じタームの次の回が鳴り始めると[moveToOccurrence]で差し替わる。
+    // 時刻は差し替えるまで分からないためnullで、そのときは読み込んだ時点の時刻を出す。ターム終了の流れでは使わない
+    private var displayedOccurrenceIndex: Int? = occurrenceIndex
+    private var displayedOccurrenceAt: ZonedDateTime? = null
+
     // 出題できる種類。1つも無い設定（センサーの無い端末で振るだけ等）でも出題が止まらないよう計算にする
     private val allowedTypes: Set<GameType>
         get() = playableGameTypes(enabledGames, hasAccelerometer).ifEmpty { setOf(GameType.ARITHMETIC) }
 
     init {
         viewModelScope.launch {
-            val schedule = repository.getById(alarmId)
+            // 読めなくてもアプリごと落とさない。落ちると鳴動も止まる。消されていたときと同じく既定の1問へ進める
+            val schedule = try {
+                repository.getById(alarmId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logLoadFailure(e)
+                null
+            }
             this@SkipGameViewModel.schedule = schedule
             val settingsRepo = settingsRepository ?: appContext?.let { Repositories.settings(it) }
             val settings = settingsRepo?.observe()?.first() ?: AppSettings()
@@ -135,14 +150,16 @@ class SkipGameViewModel(
 
             if (schedule != null) {
                 val totalCount = occurrenceCount(schedule)
-                val now = ZonedDateTime.now()
+                val now = displayedOccurrenceAt ?: ZonedDateTime.now()
                 val remainingCount = remainingOccurrenceCount(schedule, now)
-                val currentOcc = (totalCount - remainingCount).coerceAtLeast(1)
-                val currentIdx = occurrenceIndex ?: (currentOcc - 1).coerceAtLeast(0)
+                val ringingIdx = displayedOccurrenceIndex
+                // 鳴動中は画面に出している回、ターム終了の流れでは今の時刻から何回目かを求める
+                val currentOcc = ringingIdx?.plus(1) ?: (totalCount - remainingCount).coerceAtLeast(1)
+                val currentIdx = ringingIdx ?: (currentOcc - 1).coerceAtLeast(0)
 
                 // 出題数はdomainの関数から取得する
-                val totalQ = if (occurrenceIndex != null) {
-                    challengeQuestionCount(schedule, occurrenceIndex).coerceAtLeast(1)
+                val totalQ = if (ringingIdx != null) {
+                    ringingQuestionCount(schedule, ringingIdx)
                 } else {
                     challengeQuestionCount(schedule, 1.0).coerceAtLeast(1)
                 }
@@ -176,6 +193,36 @@ class SkipGameViewModel(
             }
         }
     }
+
+    /**
+     * 鳴動中に同じタームの次の回が鳴り始めたときに、画面から呼ぶ。解いている途中の問題は保ったまま、
+     * 上に出す「何回目か」と時刻を新しい回へ差し替え、問題数を新しい回の数まで引き上げる。
+     * HARDは範囲の後ろほど問題が増えるため、最初に開いた回の数のままだと、後の回を少ない問題で止められてしまう。
+     * 減らさないのは、すでに解いた問題を無駄にさせないため。全問正解の処理を始めた後とターム終了の流れでは何もしない。
+     */
+    fun moveToOccurrence(occurrenceIndex: Int, occurrenceAt: ZonedDateTime) {
+        if (isTermEndScenario || isCompleting) return
+        displayedOccurrenceIndex = occurrenceIndex
+        displayedOccurrenceAt = occurrenceAt
+        // 読み込みの途中なら、読み終えたときにinitが新しい回で組み立てる
+        if (uiState.isLoading) return
+        val loaded = schedule
+        val timeFormatter = DateTimeFormatter.ofPattern(resolveTimePattern(), Locale.getDefault())
+        uiState = uiState.copy(
+            currentOccurrence = occurrenceIndex + 1,
+            currentOccurrenceIndex = occurrenceIndex,
+            occurrenceTimeString = occurrenceAt.format(timeFormatter),
+            totalQuestions = if (loaded != null) {
+                maxOf(uiState.totalQuestions, ringingQuestionCount(loaded, occurrenceIndex))
+            } else {
+                uiState.totalQuestions
+            },
+        )
+    }
+
+    // 鳴動の回で出す問題数。問題を出さない回でミッションを開いた場合も、1問は出す
+    private fun ringingQuestionCount(schedule: AlarmSchedule, occurrenceIndex: Int): Int =
+        challengeQuestionCount(schedule, occurrenceIndex).coerceAtLeast(1)
 
     /**
      * 時刻の表示形式を端末の設定から取り出す。
@@ -287,8 +334,20 @@ class SkipGameViewModelFactory(
     private val occurrenceIndex: Int? = null,
     private val random: Random = Random.Default,
     private val settingsRepository: SettingsRepository? = null,
+    // ターム終了の流れを鳴動画面から始めたときの回。終えるセッションをこの回で決める。
+    // 流れの途中で鳴動が止まっても、日をまたいだ二度寝チェックの元のセッションを終えられるようにするため
+    private val endTermFlowOccurrence: RingingOccurrence? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        SkipGameViewModel(repository, context, alarmId, hasShakeSensor, occurrenceIndex, random, settingsRepository) as T
+        SkipGameViewModel(
+            repository = repository,
+            context = context,
+            alarmId = alarmId,
+            hasShakeSensor = hasShakeSensor,
+            occurrenceIndex = occurrenceIndex,
+            random = random,
+            settingsRepository = settingsRepository,
+            ringingOccurrence = { endTermFlowOccurrence ?: RingingService.currentRinging.value?.occurrence },
+        ) as T
 }

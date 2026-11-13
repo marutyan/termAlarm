@@ -152,11 +152,23 @@ fun termEndSessionTime(
 
 /**
  * アプリの入口で、鳴っている回の鳴動画面を開くか。
- * 鳴動画面の「タームを終了」から始まった流れ(確認画面とミッション)の途中なら、そのタームの鳴動画面は開かない。
- * 開くと確認画面やミッションの上に重なり、終了させられなくなるため。別のタームが鳴っていれば開く。
+ * 鳴動画面の「タームを終了」から始まった流れ(確認画面とミッション)の途中で、流れを始めた回がまだ鳴っていれば開かない。
+ * 開くと確認画面やミッションの上に重なり、終了させられなくなるため。別の回(別のタームや次の回)が鳴っていれば開く。
+ *
+ * @param endTermFlow 流れを始めたときに鳴っていた回。流れの外ならnull
  */
-fun shouldOpenRingingScreen(ringing: RingingOccurrence, endTermFlowAlarmId: Long?): Boolean =
-    ringing.alarmId != endTermFlowAlarmId
+fun shouldOpenRingingScreen(ringing: RingingOccurrence, endTermFlow: RingingOccurrence?): Boolean =
+    ringing != endTermFlow
+
+/**
+ * タームを終了する流れの目印を残しておくか。流れを始めた回がもう鳴っていない(止まった、別の回に替わった)なら消す。
+ * 残すと、自動消音から翌朝の鳴動までアプリが裏にあったとき、開いた途端に前夜の確認画面が鳴動画面より前に出てしまう。
+ */
+fun keepsEndTermFlowMark(endTermFlow: RingingOccurrence?, ringing: RingingOccurrence?): Boolean =
+    endTermFlow != null && endTermFlow == ringing
+
+/** 鳴動画面に「タームを終了」のカードを出すか。通常アラーム(開始と終了が同じ)には終わらせるタームが無く、確認画面も出ないため出さない */
+fun showsEndTermCard(schedule: AlarmSchedule): Boolean = !schedule.isSingleAlarm
 
 /** 鳴動画面に何を出すか。タームを読めたかと、問題を出す回かで決まる */
 enum class RingingScreenMode {

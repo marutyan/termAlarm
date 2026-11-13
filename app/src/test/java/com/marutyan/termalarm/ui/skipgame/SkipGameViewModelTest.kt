@@ -542,4 +542,97 @@ class SkipGameViewModelTest {
 
         assertEquals(LocalDate.of(2026, 9, 14), alarmRepository.getById(id)!!.skippedSessionStart)
     }
+
+    // HARDは範囲の後ろほど問題が増える。最初に開いた回(1問)のまま、後の回(3問)を止められないようにする
+    @Test
+    fun `同じタームの次の回へ移ると問題数をその回の数まで引き上げ表示も差し替える`() = runTest {
+        val id = addHardSchedule()
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = false,
+            occurrenceIndex = 0,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.totalQuestions)
+        val questionIdBefore = viewModel.uiState.questionId
+
+        // 7:00〜7:30・10分ごとの4回目(0始まりで3)。範囲の最後なので3問
+        viewModel.moveToOccurrence(3, ZonedDateTime.of(2026, 9, 14, 7, 30, 0, 0, ZoneId.systemDefault()))
+
+        val state = viewModel.uiState
+        assertEquals(3, state.totalQuestions)
+        assertEquals(4, state.currentOccurrence)
+        assertEquals(3, state.currentOccurrenceIndex)
+        assertEquals("7:30", state.occurrenceTimeString)
+        // 解いている途中の問題は作り直さない
+        assertEquals(questionIdBefore, state.questionId)
+        assertEquals(0, state.currentQuestionIndex)
+    }
+
+    @Test
+    fun `前の回へ戻る知らせが来ても問題数は減らさない`() = runTest {
+        val id = addHardSchedule()
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = false,
+            occurrenceIndex = 3,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+        assertEquals(3, viewModel.uiState.totalQuestions)
+
+        viewModel.moveToOccurrence(0, ZonedDateTime.of(2026, 9, 14, 7, 0, 0, 0, ZoneId.systemDefault()))
+
+        assertEquals(3, viewModel.uiState.totalQuestions)
+    }
+
+    @Test
+    fun `読み込みの途中で次の回へ移っても読み終えたときに新しい回で組み立てる`() = runTest {
+        val id = addHardSchedule()
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = false,
+            occurrenceIndex = 0,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        viewModel.moveToOccurrence(3, ZonedDateTime.of(2026, 9, 14, 7, 30, 0, 0, ZoneId.systemDefault()))
+        advanceUntilIdle()
+
+        assertEquals(3, viewModel.uiState.totalQuestions)
+        assertEquals(4, viewModel.uiState.currentOccurrence)
+        assertEquals("7:30", viewModel.uiState.occurrenceTimeString)
+    }
+
+    // タームを読めなくても落とさない。落ちると鳴動も止まり、ミッションを解く手段も無くなる
+    @Test
+    fun `タームの読み込みが例外になっても既定の1問を出し例外を残す`() = runTest {
+        val failingDao = object : com.marutyan.termalarm.data.AlarmDao by alarmDao {
+            override suspend fun getById(id: Long) = throw IllegalStateException("DBを開けない")
+        }
+        val logged = mutableListOf<Throwable>()
+
+        val viewModel = SkipGameViewModel(
+            repository = AlarmRepository(failingDao),
+            alarmId = 1L,
+            hasShakeSensor = false,
+            occurrenceIndex = 0,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+            logLoadFailure = { logged += it },
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.uiState
+        assertFalse(state.isLoading)
+        assertEquals(1, state.totalQuestions)
+        assertNotNull(state.question)
+        assertEquals(1, logged.size)
+    }
 }
