@@ -100,12 +100,7 @@ fun extendTimer(state: TimerState, extraMillis: Long, nowElapsedRealtime: Long, 
 fun finishTimer(state: TimerState, nowElapsedRealtime: Long, nowWallClockMillis: Long): TimerState {
     // 実際に0になった時刻を起点にする。サービスが気づくのは数秒遅れることがあり、
     // 気づいた時刻を起点にすると、画面の数え上げがそのぶん巻き戻って見える
-    val rebooted = isRebootedSinceAnchor(
-        state.anchorElapsedRealtime,
-        state.anchorWallClockMillis,
-        nowElapsedRealtime,
-        nowWallClockMillis,
-    )
+    val rebooted = isRebootedSinceAnchor(state.anchorElapsedRealtime, nowElapsedRealtime)
     val overshoot = if (rebooted) {
         // 再起動をまたいだときは起点を今にする（再起動で止まっていた間は数え上げに含めない）
         0L
@@ -141,14 +136,18 @@ fun overdueMillis(state: TimerState, nowElapsedRealtime: Long, nowWallClockMilli
 
 /**
  * 端末再起動の直後、保存されていたRUNNINGのタイマーを新しいelapsedRealtimeへ再アンカーする。
- * remainingMillis()自身も再起動を検知して壁時計へ切り替えるが、その結果を保存し直さないままだと
- * 壁時計基準の計算が続き、時計の変更の影響を受ける。起動のたびに一度だけ現在時刻へ張り直すことで、
- * 以降は再びelapsedRealtime基準の計測に戻す。再起動していなければ結果は変わらないので、何度呼んでもよい。
+ * 再起動したと分かっている呼び出し側（起動完了の受け口）だけが呼ぶ。基準からの経過は壁時計の差分で測る。
+ * elapsedRealtimeは再起動で0から数え直すため、その差分では測れない。
+ *
+ * 計算の側(remainingMillis)はelapsedRealtimeが基準より小さいときしか再起動とみなさないため、
+ * 再起動後に基準を追い越すと、張り直さない限り止まっていた間を数えない。張り直した後は
+ * 再びelapsedRealtime基準で測るので、時計の変更の影響を受けない。
  */
 fun rebaseTimerAfterReboot(state: TimerState, nowElapsedRealtime: Long, nowWallClockMillis: Long): TimerState {
     if (state.runState != TimerRunState.RUNNING) return state
+    val elapsedSinceAnchor = nowWallClockMillis - state.anchorWallClockMillis
     return state.copy(
-        remainingMillisAtAnchor = remainingMillis(state, nowElapsedRealtime, nowWallClockMillis),
+        remainingMillisAtAnchor = (state.remainingMillisAtAnchor - elapsedSinceAnchor).coerceIn(0L, state.totalMillis),
         anchorElapsedRealtime = nowElapsedRealtime,
         anchorWallClockMillis = nowWallClockMillis,
     )

@@ -112,21 +112,23 @@ object TimerActions {
 
     /**
      * 端末の再起動やアプリの更新の後に、動作中のタイマーを立て直す。
-     * 残り時間を今のelapsedRealtimeへ張り直し、消えた完了の予約を入れ直す。
-     * 止まっていた間に期限が過ぎたものは鳴動中へ移し、通知とサービスを出し直す。
-     * 再起動していなければ張り直しても結果は変わらないので、何度呼んでもよい。
+     * 消えた完了の予約を入れ直し、止まっていた間に期限が過ぎたものは鳴動中へ移し、通知とサービスを出し直す。
+     *
+     * [rebooted]がtrueのとき（起動完了の受け口から呼ぶとき）だけ、残り時間を壁時計の差分で
+     * 今のelapsedRealtimeへ張り直す。アプリの更新のように再起動していない契機で壁時計を使うと、
+     * それまでに利用者が時計を変えた分だけ残り時間がずれる。
      */
-    suspend fun rebaseAfterReboot(context: Context) {
+    suspend fun restoreAfterRestart(context: Context, rebooted: Boolean) {
         val repo = repository(context)
-        val rebasedIds = stateMutex.withLock {
+        val runningIds = stateMutex.withLock {
             val nowElapsed = SystemClock.elapsedRealtime()
             val nowWall = System.currentTimeMillis()
             repo.getAllRunningOnce().map { state ->
-                repo.update(rebaseTimerAfterReboot(state, nowElapsed, nowWall))
+                if (rebooted) repo.update(rebaseTimerAfterReboot(state, nowElapsed, nowWall))
                 state.id
             }
         }
-        rebasedIds.forEach { TimerScheduler.reschedule(context, it) }
+        runningIds.forEach { TimerScheduler.reschedule(context, it) }
         markDueTimersFinished(context)
         afterChange(context)
     }

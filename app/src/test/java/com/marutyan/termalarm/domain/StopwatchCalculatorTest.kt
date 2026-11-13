@@ -102,12 +102,24 @@ class StopwatchCalculatorTest {
     }
 
     @Test
-    fun `再起動の後に経過が基準を追い越していても壁時計の差分で数える`() {
-        // 起動から1分で開始し、再起動後の起動から2分の時点。elapsedRealtimeは基準より大きいが、別の起動である。
-        // 壁時計では開始から10分経っている
+    fun `再起動の後に経過が基準を追い越したら受け口の張り直しで壁時計の差分を数える`() {
+        // 起動から1分で開始し、再起動後の起動から2分の時点。壁時計では開始から10分経っている。
+        // elapsedRealtime(2分)が基準(1分)より大きいので、計算の中ではelapsedRealtimeの差分(1分)になる
         val wallStart = 1_700_000_000_000L
         val running = startStopwatch(nowElapsedRealtime = 60_000L, nowWallClockMillis = wallStart)
-        assertEquals(600_000L, elapsedMillis(running, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart + 600_000L))
+        assertEquals(60_000L, elapsedMillis(running, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart + 600_000L))
+        // 起動完了の受け口が張り直すと、壁時計で経った10分になる
+        val rebased = rebaseStopwatchAfterReboot(running, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart + 600_000L)
+        assertEquals(600_000L, rebased.accumulatedMillis)
+        assertEquals(600_000L, elapsedMillis(rebased, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart + 600_000L))
+    }
+
+    @Test
+    fun `時計を稼働時間より大きく進めても経過時間は飛ばない`() {
+        // 起動から2分で開始し、1分後に時計を3分進めた。進めた量(3分)は稼働時間(2分)より大きい
+        val wallStart = 1_700_000_000_000L
+        val running = startStopwatch(nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart)
+        assertEquals(60_000L, elapsedMillis(running, nowElapsedRealtime = 180_000L, nowWallClockMillis = wallStart + 60_000L + 180_000L))
     }
 
     // --- 通知を出し直す間隔 ---

@@ -10,11 +10,13 @@ import com.marutyan.termalarm.notification.runAsync
  * （docs/SPEC.md「端末を再起動した場合は、経過時間を復元して続ける」）。
  *
  * 再起動やアプリの入れ替えでAlarmManagerの予約もサービスも消えるため、そのままでは鳴らなくなる。
- * 動作中のタイマーの残り時間を今のelapsedRealtimeへ張り直し、予約を引き直す（手順はTimerActions.rebaseAfterReboot）。
+ * 予約を引き直し、再起動の後は動作中のタイマーの残り時間を今のelapsedRealtimeへ張り直す
+ * （手順はTimerActions.restoreAfterRestart）。
  * 鳴動中(FINISHED)だったタイマーは状態を変えず、サービスの通常の見回りが鳴動を再開する。
  *
  * ロック解除前に届くLOCKED_BOOT_COMPLETEDも受ける。データベースは端末保護ストレージにあるため解除前でも読め、
- * 解除を待たずに鳴らせる。解除後にBOOT_COMPLETEDも届くが、張り直しは何度行っても結果が変わらない。
+ * 解除を待たずに鳴らせる。解除後にBOOT_COMPLETEDも届き、もう一度張り直す。2回目は1回目からの壁時計の差分で
+ * 測るので、その間に時計が直されなければ結果は変わらない。
  * アラームの受け口(alarm/AlarmRescheduleReceiver)とは別の受け口にして、タイマーの手順をこのパッケージに閉じる。
  */
 class TimerRescheduleReceiver : BroadcastReceiver() {
@@ -25,7 +27,9 @@ class TimerRescheduleReceiver : BroadcastReceiver() {
 
         // Receiverが受け取るContextは短命なので、アプリ全体のものへ持ち替える
         val appContext = context.applicationContext
-        runAsync { TimerActions.rebaseAfterReboot(appContext) }
+        // 起動完了の2つだけが再起動を表す。アプリの更新では壁時計で張り直さない
+        val rebooted = intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
+        runAsync { TimerActions.restoreAfterRestart(appContext, rebooted) }
     }
 
     private companion object {
