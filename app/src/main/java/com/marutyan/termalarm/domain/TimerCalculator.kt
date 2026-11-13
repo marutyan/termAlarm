@@ -30,12 +30,13 @@ fun hasTickingTimer(timers: List<TimerState>): Boolean =
 fun isDue(state: TimerState, nowElapsedRealtime: Long, nowWallClockMillis: Long): Boolean =
     state.runState == TimerRunState.RUNNING && remainingMillis(state, nowElapsedRealtime, nowWallClockMillis) <= 0L
 
-// 新しいタイマーを開始する。totalMillis/残り時間の両方をdurationMillisで初期化しRUNNINGにする
+// 新しいタイマーを開始する。totalMillis/元の設定時間/残り時間をdurationMillisで初期化しRUNNINGにする
 fun startTimer(id: Long, label: String, durationMillis: Long, nowElapsedRealtime: Long, nowWallClockMillis: Long): TimerState =
     TimerState(
         id = id,
         label = label,
         totalMillis = durationMillis,
+        originalTotalMillis = durationMillis,
         remainingMillisAtAnchor = durationMillis,
         anchorElapsedRealtime = nowElapsedRealtime,
         anchorWallClockMillis = nowWallClockMillis,
@@ -57,10 +58,14 @@ fun resumeTimer(state: TimerState, nowElapsedRealtime: Long, nowWallClockMillis:
     return state.copy(anchorElapsedRealtime = nowElapsedRealtime, anchorWallClockMillis = nowWallClockMillis, runState = TimerRunState.RUNNING)
 }
 
-// リセット。残り時間をtotalMillis(延長分を含む設定時間)まで戻し、動作は止めてPAUSEDにする
+/**
+ * リセットと停止。延長する前の元の設定時間(originalTotalMillis)へ戻し、動作は止めてPAUSEDにする。
+ * 延長分を含む長さへ戻すと、5分のタイマーが鳴ったところで「+1分」を押して止めたとき「1分」になってしまう。
+ */
 fun resetTimer(state: TimerState, nowElapsedRealtime: Long, nowWallClockMillis: Long): TimerState =
     state.copy(
-        remainingMillisAtAnchor = state.totalMillis,
+        totalMillis = state.originalTotalMillis,
+        remainingMillisAtAnchor = state.originalTotalMillis,
         anchorElapsedRealtime = nowElapsedRealtime,
         anchorWallClockMillis = nowWallClockMillis,
         runState = TimerRunState.PAUSED,
@@ -70,6 +75,7 @@ fun resetTimer(state: TimerState, nowElapsedRealtime: Long, nowWallClockMillis: 
  * 動作中または鳴動中に指定時間(extraMillis)延長する（docs/SPEC.md「動作中に1分単位で延長できる」）。
  * 動作中・一時停止中は合計時間(totalMillis)と現在の残り時間の両方へ加算する。
  * 鳴動中(FINISHED)の場合は指定時間でタイマーを再開し、合計時間と残り時間をその時間に合わせてRUNNINGへ戻す。
+ * どの場合も元の設定時間(originalTotalMillis)は変えない。リセットや停止で戻る先として残しておくため。
  */
 fun extendTimer(state: TimerState, extraMillis: Long, nowElapsedRealtime: Long, nowWallClockMillis: Long): TimerState {
     if (state.runState == TimerRunState.FINISHED) {

@@ -19,11 +19,12 @@ enum class TimerRunState { RUNNING, PAUSED, FINISHED }
 data class TimerState(
     val id: Long,
     val label: String,
-    val totalMillis: Long, // 開始時に指定した時間+延長分の合計。リセットするとこの値に戻る
+    val totalMillis: Long, // 今の設定時間。開始時に指定した時間に延長分を足したもの。リセットや停止でoriginalTotalMillisに戻る
     val remainingMillisAtAnchor: Long, // anchor時点での残り時間(ミリ秒)。PAUSED/FINISHEDではそのまま現在の残り時間を表す
     val anchorElapsedRealtime: Long, // remainingMillisAtAnchorを記録した時点のSystemClock.elapsedRealtime()。RUNNINGのときだけ意味を持つ
     val anchorWallClockMillis: Long, // 同時刻のSystem.currentTimeMillis()。再起動でelapsedRealtimeがリセットされた場合の復元にだけ使う
     val runState: TimerRunState,
-    // 延長する前の元の設定時間(ミリ秒)。作るときはtotalMillisと同じ値になり、copyでは引き継がれる
+    // 延長する前の元の設定時間(ミリ秒)。作るときはtotalMillisと同じ値になり、copyでは引き継がれる。
+    // 延長しても変わらず、リセットと停止はこの長さへ戻す(TimerCalculator.resetTimer)
     val originalTotalMillis: Long = totalMillis,
 )
