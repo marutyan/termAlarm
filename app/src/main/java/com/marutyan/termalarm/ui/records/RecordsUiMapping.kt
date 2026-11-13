@@ -1,13 +1,18 @@
 package com.marutyan.termalarm.ui.records
 
+import com.marutyan.termalarm.alarm.RingingOccurrence
+import com.marutyan.termalarm.alarm.wakeCheckSessionStart
 import com.marutyan.termalarm.domain.AlarmSchedule
+import com.marutyan.termalarm.domain.RingingSession
 import com.marutyan.termalarm.domain.SessionRecord
 import com.marutyan.termalarm.domain.isSessionOngoing
+import com.marutyan.termalarm.domain.sessionStartDate
 import com.marutyan.termalarm.domain.wakeDurationMinutes
 import com.marutyan.termalarm.domain.wakeOccurrence
 import com.marutyan.termalarm.ui.common.formatClockMinutes
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
@@ -31,7 +36,7 @@ private const val TODAY_PENDING_BAR_RATIO = 0.3f
 // 起床とみなせなかった（最後の回を放置した）セッションの表記。週グラフの棒と日別一覧で同じ言葉を使う
 private const val ABANDONED_TEXT = "放置"
 
-// 範囲がまだ終わっていないセッションの日別一覧での表記
+// 結果がまだ決まっていない（進行中の）セッションの日別一覧での表記
 private const val ONGOING_TEXT = "進行中"
 
 // 記録や値が無いことを表す表記
@@ -43,14 +48,36 @@ private val DAY_LABELS = listOf("月", "火", "水", "木", "金", "土", "日")
 /**
  * セッションの判定に使う、セッションの外から来る情報。
  * schedulesByIdはタームのIDから設定を引く表、nowは現在時刻、clockPatternは時刻の書式、
- * silenceAfterMinutesは自動消音までの分数（設定で止めないなら、または設定を読めないならnull）。
+ * ringingSessionはいま鳴っている回のセッション（何も鳴っていなければnull）。
  */
 internal data class SessionContext(
     val schedulesById: Map<Long, AlarmSchedule>,
     val now: ZonedDateTime,
     val clockPattern: String,
-    val silenceAfterMinutes: Int?,
+    val ringingSession: RingingSession?,
 )
+
+/**
+ * いま鳴っている回が、どのタームのどの開始日のセッションに属するかを求める。
+ * 通常の回は鳴動時刻からsessionStartDateで、二度寝チェックはwakeCheckSessionStartで求める。
+ * 二度寝チェックは範囲の外で鳴るため、鳴動時刻からそのまま求めると別の日のセッションになることがあるため。
+ * 何も鳴っていない、またはその回のタームが見つからなければnullを返す。
+ */
+internal fun ringingSessionOf(
+    occurrence: RingingOccurrence?,
+    schedulesById: Map<Long, AlarmSchedule>,
+    zone: ZoneId,
+): RingingSession? {
+    if (occurrence == null) return null
+    val schedule = schedulesById[occurrence.alarmId] ?: return null
+    val ringingAt = occurrence.occurrenceAt(zone)
+    val sessionStart = if (occurrence.isWakeCheck) {
+        wakeCheckSessionStart(schedule, ringingAt)
+    } else {
+        sessionStartDate(schedule, ringingAt)
+    }
+    return RingingSession(occurrence.alarmId, sessionStart)
+}
 
 /**
  * 1つのセッションに、画面で使う判定を添えたもの。
@@ -70,13 +97,13 @@ internal fun toSessionEntries(sessions: List<SessionRecord>, context: SessionCon
         val schedule = context.schedulesById[session.alarmId]
         SessionEntry(
             session = session,
-            isOngoing = isSessionOngoing(session, schedule, context.now, context.silenceAfterMinutes),
+            isOngoing = isSessionOngoing(session, schedule, context.now, context.ringingSession),
             termName = schedule?.let { termName(it, context.clockPattern) },
         )
     }
 
 /**
- * 平均と前の期間との差の母数にするセッションを返す。範囲がまだ終わっていないセッションは結果が決まっていないので除く。
+ * 平均と前の期間との差の母数にするセッションを返す。進行中のセッションは結果が決まっていないので除く。
  * 同じ日に複数のタームがあれば、それぞれを1件として数える。
  */
 internal fun finishedSessions(entries: List<SessionEntry>): List<SessionRecord> =
@@ -228,7 +255,7 @@ internal fun buildDailyRows(entries: List<SessionEntry>): List<DailyRowUiModel> 
 }
 
 /**
- * 1セッション分の行を作る。範囲がまだ終わっていなければ「進行中」、
+ * 1セッション分の行を作る。進行中なら「進行中」、
  * 起床とみなした回が無く鳴動の記録だけある日は「放置」と出す。
  */
 private fun dailyRow(entry: SessionEntry, dateFormatter: DateTimeFormatter): DailyRowUiModel {

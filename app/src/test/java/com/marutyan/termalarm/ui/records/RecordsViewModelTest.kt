@@ -1,18 +1,18 @@
 package com.marutyan.termalarm.ui.records
 
+import com.marutyan.termalarm.alarm.RingingOccurrence
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.FakeAlarmDao
-import com.marutyan.termalarm.data.FakeAppSettingsDao
 import com.marutyan.termalarm.data.FakeRingRecordDao
-import com.marutyan.termalarm.data.SettingsRepository
 import com.marutyan.termalarm.data.WakeRecordRepository
 import com.marutyan.termalarm.domain.AlarmSchedule
+import com.marutyan.termalarm.domain.RingingSession
 import com.marutyan.termalarm.domain.StopMethod
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -48,7 +48,7 @@ class RecordsViewModelTest {
 
     private lateinit var wakeRecordRepository: WakeRecordRepository
     private lateinit var alarmRepository: AlarmRepository
-    private lateinit var settingsRepository: SettingsRepository
+    private lateinit var ringingOccurrence: MutableStateFlow<RingingOccurrence?>
     private lateinit var currentTime: MutableStateFlow<ZonedDateTime>
     private lateinit var viewModel: RecordsViewModel
 
@@ -57,14 +57,12 @@ class RecordsViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         wakeRecordRepository = WakeRecordRepository(FakeRingRecordDao())
         alarmRepository = AlarmRepository(FakeAlarmDao())
-        settingsRepository = SettingsRepository(FakeAppSettingsDao())
-        // 自動消音までを5分にする。範囲の終了時刻から5分たてば、最後の回の記録が無くても結果が決まる
-        runBlocking { settingsRepository.update { it.copy(silenceAfterMinutes = 5) } }
+        ringingOccurrence = MutableStateFlow(null)
         currentTime = MutableStateFlow(at(friday, 12, 0))
         viewModel = RecordsViewModel(
             wakeRecordRepository = wakeRecordRepository,
             alarmRepository = alarmRepository,
-            settingsRepository = settingsRepository,
+            ringingOccurrence = ringingOccurrence,
             currentTime = currentTime,
         ) { "H:mm" }
     }
@@ -116,6 +114,10 @@ class RecordsViewModelTest {
                 enabled = true,
             ),
         )
+
+    // タームalarmIdの、ringingAtに鳴る予定だった回
+    private fun occurrence(alarmId: Long, ringingAt: ZonedDateTime, isWakeCheck: Boolean = false) =
+        RingingOccurrence(alarmId, ringingAt.toInstant().toEpochMilli(), isWakeCheck)
 
     // uiStateを購読し続け、最新の値をすぐ読めるようにする。購読は即時に進むディスパッチャで動かす
     private fun TestScope.startCollecting() {
@@ -242,7 +244,7 @@ class RecordsViewModelTest {
     }
 
     @Test
-    fun `結果が決まっていないセッションは進行中と出し、平均から除き、自動消音までの分数を過ぎれば集計に入る`() = runTest {
+    fun `結果が決まっていないセッションは進行中と出し、平均から除き、鳴り止めば集計に入る`() = runTest {
         val termId = addTerm(startMinutes = 7 * 60, endMinutes = 9 * 60)
         recordSession(LocalDate.of(2026, 9, 7), "AAAT", alarmId = termId) // 月: 4回目
         recordSession(friday, "AT", alarmId = termId) // 今日: 2回目まで鳴った
@@ -264,11 +266,13 @@ class RecordsViewModelTest {
         // 平均は月曜の4回目だけ
         assertEquals(4.0, during.averageOccurrence!!, 0.0001)
 
-        // 範囲の終了時刻を過ぎても、最後の回（9:00）の記録が無く、自動消音までの5分がたっていなければ進行中のまま
-        currentTime.value = at(friday, 9, 4)
+        // 範囲の終了時刻を過ぎても、このセッションの最後の回（9:00）が鳴っている間は進行中のまま
+        currentTime.value = at(friday, 9, 30)
+        ringingOccurrence.value = occurrence(termId, at(friday, 9, 0))
         assertTrue(viewModel.uiState.value.dailyRows.first().isOngoing)
 
-        currentTime.value = at(friday, 9, 5)
+        // 鳴り止んだら、最後の回の記録がまだ無くても結果が決まったものとして集計に入る
+        ringingOccurrence.value = null
 
         val after = viewModel.uiState.value
         assertFalse(after.dailyRows.first().isOngoing)
@@ -296,6 +300,43 @@ class RecordsViewModelTest {
         assertTrue(bars[4].isToday)
         assertFalse(bars[4].isOngoing)
         assertTrue(bars.filterIndexed { index, _ -> index != 3 }.none { it.isOngoing })
+    }
+
+    @Test
+    fun `日をまたぐタームで翌日の0時30分に鳴っている回は前日のセッションを進行中にする`() = runTest {
+        val termId = addTerm(startMinutes = 23 * 60, endMinutes = 60)
+        val thursday = friday.minusDays(1)
+        recordSession(thursday, "A", alarmId = termId, start = LocalTime.of(23, 0))
+        // 範囲（木曜23:00〜金曜1:00）の後の1:30。0:30の回がまだ鳴り続けている
+        currentTime.value = at(friday, 1, 30)
+        ringingOccurrence.value = occurrence(termId, at(friday, 0, 30))
+        startCollecting()
+
+        assertTrue(viewModel.uiState.value.weeklyBars[3].isOngoing)
+        assertEquals(
+            RingingSession(termId, thursday),
+            ringingSessionOf(ringingOccurrence.value, alarmRepository.observeAll().first().associateBy { it.id }, zone),
+        )
+
+        ringingOccurrence.value = null
+        assertFalse(viewModel.uiState.value.weeklyBars[3].isOngoing)
+    }
+
+    @Test
+    fun `二度寝チェックが鳴っているときは元のセッションを進行中にする`() = runTest {
+        // 23:00〜23:50のターム。木曜のセッションの後、金曜0:05に二度寝チェックが鳴る
+        val termId = addTerm(startMinutes = 23 * 60, endMinutes = 23 * 60 + 50)
+        val thursday = friday.minusDays(1)
+        recordSession(thursday, "AT", alarmId = termId, start = LocalTime.of(23, 0))
+        currentTime.value = at(friday, 0, 5)
+        ringingOccurrence.value = occurrence(termId, at(friday, 0, 5), isWakeCheck = true)
+        startCollecting()
+
+        assertTrue(viewModel.uiState.value.dailyRows.single().isOngoing)
+
+        // 同じ時刻でも通常の回なら金曜のセッションの回なので、木曜のセッションは進行中にならない
+        ringingOccurrence.value = occurrence(termId, at(friday, 0, 5), isWakeCheck = false)
+        assertFalse(viewModel.uiState.value.dailyRows.single().isOngoing)
     }
 
     @Test

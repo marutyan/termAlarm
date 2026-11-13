@@ -268,7 +268,7 @@ fun TermAlarmNavHost(
                 composable(NavItem.RECORD.route) {
                     val wakeRecordRepository = remember { Repositories.wakeRecord(context) }
                     val viewModel: RecordsViewModel = viewModel(
-                        factory = RecordsViewModelFactory(wakeRecordRepository, repository, Repositories.settings(context)),
+                        factory = RecordsViewModelFactory(wakeRecordRepository, repository),
                     )
                     RecordsScreen(
                         viewModel = viewModel,

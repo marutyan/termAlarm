@@ -90,41 +90,35 @@ fun sessionRangeEndAt(schedule: AlarmSchedule, sessionStart: LocalDate, zone: Zo
 }
 
 /**
+ * いま鳴っている回が属するセッションを指す値。どのタームの、どの開始日のセッションか。
+ * 範囲の終了時刻を過ぎたセッションが、まだ鳴っている（結果が決まっていない）かを見分けるために使う。
+ */
+data class RingingSession(
+    val alarmId: Long,
+    val sessionStart: LocalDate,
+)
+
+/**
  * そのセッションの結果がnowの時点でまだ決まっていない（進行中）かを返す。進行中のセッションは平均から除き、一覧では進行中と出す。
+ * 時刻や上限から推測せず、タームの状態といま鳴っている回という事実だけで決める。
  *
- * scheduleはそのセッションのターム。タームが削除されて分からない（null）場合は、進行中ではないとみなす。
- * 「タームを終了」したセッション（skippedSessionStartがそのセッションの開始日）は、起きてタームを終えたので進行中としない。
- * 範囲の終了時刻より前は進行中とする。終了時刻を過ぎても、最後の回の記録がまだ無ければ進行中とする。
- * 最後の回は止めるか自動消音されるまで記録されないため、その間に集計すると最後の回が抜けた結果になってしまう。
- * silenceAfterMinutes（自動消音までの分数）があれば、終了時刻にその分数を足した時刻を進行中の上限とする。
- * 記録が書かれないまま終わった場合（端末の電源が切れていたなど）に、いつまでも進行中のまま残らないようにするため。
- * nullなら自動消音されないが、同じ理由で終了時刻から[ONGOING_LIMIT_WITHOUT_SILENCE_HOURS]時間を上限にする。
- * 終了時刻と回数はいまのタームの設定から求めるため、範囲を後から変えると判定もそれに従う。
+ * - scheduleはそのセッションのターム。削除されて分からない（null）なら、進行中ではない。
+ * - 「タームを終了」したセッション（skippedSessionStartがそのセッションの開始日）は、進行中ではない。
+ * - 範囲の終了時刻より前は、タームがオンなら進行中、オフならこの先鳴らないので進行中ではない。
+ * - 範囲の終了時刻以降は、そのセッションの回（二度寝チェックを含む）がいま鳴っているときだけ進行中。
+ *   ringingSessionはいま鳴っている回のセッションで、何も鳴っていなければnull。
  */
 fun isSessionOngoing(
     session: SessionRecord,
     schedule: AlarmSchedule?,
     now: ZonedDateTime,
-    silenceAfterMinutes: Int?,
+    ringingSession: RingingSession?,
 ): Boolean {
     if (schedule == null) return false
     if (schedule.skippedSessionStart == session.sessionStart) return false
-    val rangeEndAt = sessionRangeEndAt(schedule, session.sessionStart, now.zone)
-    if (now.isBefore(rangeEndAt)) return true
-    // occurrenceIndexは0始まりなので、最後の回はoccurrenceCount - 1
-    val lastOccurrenceIndex = occurrenceCount(schedule) - 1
-    if (session.rings.any { it.occurrenceIndex >= lastOccurrenceIndex }) return false
-    val limitAt = if (silenceAfterMinutes == null) {
-        rangeEndAt.plusHours(ONGOING_LIMIT_WITHOUT_SILENCE_HOURS)
-    } else {
-        rangeEndAt.plusMinutes(silenceAfterMinutes.toLong())
-    }
-    return now.isBefore(limitAt)
+    if (now.isBefore(sessionRangeEndAt(schedule, session.sessionStart, now.zone))) return schedule.enabled
+    return ringingSession == RingingSession(session.alarmId, session.sessionStart)
 }
-
-// 自動消音しない設定で、最後の回の記録が無いセッションを進行中とみなす上限（範囲の終了時刻からの時間）。
-// 鳴り続けていても1日あれば止められているはずで、それ以上は記録が失われたとみなして集計へ戻す
-private const val ONGOING_LIMIT_WITHOUT_SILENCE_HOURS = 24L
 
 /**
  * 複数セッションについて「起床とみなした回」の平均と「所要分数」の平均を求める。
