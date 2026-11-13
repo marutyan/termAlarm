@@ -83,7 +83,7 @@ fun wakeDurationMinutes(session: SessionRecord): Long? {
  * 終了時刻が開始時刻より前なら日をまたぐタームとして翌日の終了時刻にする（ScheduleCalculatorの日またぎの判定と同じ規則）。
  */
 fun sessionRangeEndAt(schedule: AlarmSchedule, sessionStart: LocalDate, zone: ZoneId): ZonedDateTime {
-    val endDate = if (schedule.endMinutes < schedule.startMinutes) sessionStart.plusDays(1) else sessionStart
+    val endDate = if (crossesMidnight(schedule)) sessionStart.plusDays(1) else sessionStart
     return LocalDateTime.of(endDate, LocalTime.MIDNIGHT)
         .plusMinutes(schedule.endMinutes.toLong())
         .atZone(zone)

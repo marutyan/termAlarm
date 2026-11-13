@@ -14,7 +14,7 @@ private const val MINUTES_PER_DAY = 1440
 private const val MAX_SEARCH_DAYS_AHEAD = 14
 
 // 深夜をまたぐセッションかどうか。endMinutesがstartMinutesより小さい場合は日をまたぐ扱いにする（SPEC「鳴動回数」節）
-private fun crossesMidnight(schedule: AlarmSchedule): Boolean = schedule.endMinutes < schedule.startMinutes
+internal fun crossesMidnight(schedule: AlarmSchedule): Boolean = schedule.endMinutes < schedule.startMinutes
 
 // セッションの長さ(分)。日をまたぐ場合は24時間分を足して計算する
 private fun sessionSpanMinutes(schedule: AlarmSchedule): Int =
