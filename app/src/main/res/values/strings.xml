@@ -49,7 +49,6 @@
     <string name="nav_record">記録</string>
     <string name="nav_timer">タイマー</string>
     <string name="nav_stopwatch">ストップウォッチ</string>
-    <string name="nav_settings">設定</string>
 
     <!-- ホーム画面 -->
     <string name="home_next_trigger_label">次の鳴動</string>
@@ -103,6 +102,12 @@
     <string name="term_edit_interval_accelerate_note">全%1$d回。終了時刻には必ず鳴動します</string>
     <string name="term_edit_interval_constant_note">全%1$d回</string>
     <string name="term_edit_custom_interval_title">間隔を入力</string>
+    <!-- 編集画面: 保存できないときに保存ボタンの上へ出す理由 -->
+    <string name="term_edit_error_interval_not_positive">間隔は1分以上にしてください</string>
+    <string name="term_edit_error_interval_too_large">この間隔では1回しか鳴りません</string>
+    <string name="term_edit_error_same_start_end">開始と終了を別の時刻にしてください</string>
+    <!-- 間隔の「他」で範囲外の値を入れたときの案内 -->
+    <string name="term_edit_custom_interval_range">%1$d〜%2$d分で入力してください</string>
 
     <!-- ミッション選択ダイアログ -->
     <string name="challenge_timing_never">なし</string>

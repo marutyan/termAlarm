@@ -5,13 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -35,25 +32,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.marutyan.termalarm.ui.common.DAYS_MONDAY_FIRST
+import com.marutyan.termalarm.ui.common.TermAlarmSwitch
+import com.marutyan.termalarm.ui.common.dashedBorder
+import com.marutyan.termalarm.ui.common.dayShortLabel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.marutyan.termalarm.ui.common.SCREEN_HORIZONTAL_PADDING
 import com.marutyan.termalarm.ui.common.TOP_BAR_CONTENT_GAP
@@ -66,46 +59,6 @@ import com.marutyan.termalarm.ui.theme.IbmPlexMono
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.ibmPlexMonoFontFamily
 import java.time.DayOfWeek
-
-/**
- * 破線枠を描画するModifier拡張関数。
- * アラーム追加ボタンなどの輪郭線をデザイン通りに描画するために用いる。
- */
-private fun Modifier.dashedBorder(
-    width: Dp,
-    color: Color,
-    cornerRadius: Dp,
-    dashLength: Dp = 6.dp,
-    gapLength: Dp = 4.dp,
-): Modifier = drawBehind {
-    val stroke = Stroke(
-        width = width.toPx(),
-        pathEffect = PathEffect.dashPathEffect(
-            floatArrayOf(dashLength.toPx(), gapLength.toPx()),
-            0f,
-        ),
-    )
-    val halfWidth = width.toPx() / 2f
-    val r = cornerRadius.toPx()
-    drawRoundRect(
-        color = color,
-        topLeft = Offset(halfWidth, halfWidth),
-        size = Size(size.width - width.toPx(), size.height - width.toPx()),
-        cornerRadius = CornerRadius(r, r),
-        style = stroke,
-    )
-}
-
-/** 曜日の並び順リスト。月曜日から日曜日までの順序で繰り返し曜日を表示するために用いる。 */
-private val DAYS_OF_WEEK_ORDER = listOf(
-    DayOfWeek.MONDAY,
-    DayOfWeek.TUESDAY,
-    DayOfWeek.WEDNESDAY,
-    DayOfWeek.THURSDAY,
-    DayOfWeek.FRIDAY,
-    DayOfWeek.SATURDAY,
-    DayOfWeek.SUNDAY,
-)
 
 /**
  * 通常アラーム画面の最上位Composable。design/Alarms.dc.htmlを再現する。
@@ -294,38 +247,12 @@ private fun AlarmCard(
 
         // 右端に切り替えスイッチ 44×26dp（タッチターゲット44dp以上を確保）
         val switchDesc = stringResource(R.string.alarms_switch_description, timeText)
-        Box(
-            modifier = Modifier
-                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                .semantics { contentDescription = switchDesc }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(bounded = false, radius = 22.dp),
-                    role = Role.Switch,
-                    onClick = { onToggleEnabled(!schedule.enabled) },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 44.dp, height = 26.dp)
-                    .background(
-                        color = if (schedule.enabled) primaryColor else MaterialTheme.colorScheme.outline,
-                        shape = RoundedCornerShape(13.dp),
-                    )
-                    .padding(3.dp),
-                contentAlignment = if (schedule.enabled) Alignment.CenterEnd else Alignment.CenterStart,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .background(
-                            color = if (schedule.enabled) MaterialTheme.colorScheme.surface else subtleTextColor,
-                            shape = CircleShape,
-                        ),
-                )
-            }
-        }
+        TermAlarmSwitch(
+            checked = schedule.enabled,
+            onCheckedChange = onToggleEnabled,
+            modifier = Modifier.semantics { contentDescription = switchDesc },
+            touchSize = 44.dp,
+        )
     }
 }
 
@@ -398,28 +325,8 @@ private fun AddAlarmButton(
  * 曜日を選んでいない場合は呼び出し側が行ごと出さないため、ここでは空集合を考えない。
  */
 @Composable
-private fun formatRepeatDays(repeatDays: Set<DayOfWeek>): String {
-    val mon = stringResource(R.string.day_monday_short)
-    val tue = stringResource(R.string.day_tuesday_short)
-    val wed = stringResource(R.string.day_wednesday_short)
-    val thu = stringResource(R.string.day_thursday_short)
-    val fri = stringResource(R.string.day_friday_short)
-    val sat = stringResource(R.string.day_saturday_short)
-    val sun = stringResource(R.string.day_sunday_short)
-
-    val labels = remember(mon, tue, wed, thu, fri, sat, sun) {
-        mapOf(
-            DayOfWeek.MONDAY to mon,
-            DayOfWeek.TUESDAY to tue,
-            DayOfWeek.WEDNESDAY to wed,
-            DayOfWeek.THURSDAY to thu,
-            DayOfWeek.FRIDAY to fri,
-            DayOfWeek.SATURDAY to sat,
-            DayOfWeek.SUNDAY to sun,
-        )
-    }
-    return DAYS_OF_WEEK_ORDER
+private fun formatRepeatDays(repeatDays: Set<DayOfWeek>): String =
+    DAYS_MONDAY_FIRST
         .filter { it in repeatDays }
-        .mapNotNull { labels[it] }
+        .map { dayShortLabel(it) }
         .joinToString(" ")
-}

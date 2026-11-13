@@ -20,7 +20,7 @@ import com.marutyan.termalarm.data.StopwatchRepository
 import com.marutyan.termalarm.domain.StopwatchRunState
 import com.marutyan.termalarm.domain.elapsedMillis
 import com.marutyan.termalarm.domain.millisUntilNextStopwatchSecond
-import com.marutyan.termalarm.ui.alarmlist.TermAlarmTab
+import com.marutyan.termalarm.ui.navigation.NavItem
 import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_TAB
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,7 +120,7 @@ class StopwatchForegroundService : Service() {
             STOPWATCH_CONTENT_REQUEST_CODE,
             // 通知を押したらストップウォッチの画面を開く
             Intent(this, MainActivity::class.java)
-                .putExtra(EXTRA_DEEPLINK_TAB, TermAlarmTab.STOPWATCH.name),
+                .putExtra(EXTRA_DEEPLINK_TAB, NavItem.STOPWATCH.name),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, ensureChannel())

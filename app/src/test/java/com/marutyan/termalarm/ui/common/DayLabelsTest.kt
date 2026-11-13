@@ -1,17 +1,16 @@
 package com.marutyan.termalarm.ui.common
 
-import com.marutyan.termalarm.ui.alarmlist.orderedDaysOfWeek
 import java.time.DayOfWeek
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * AlarmListCompatの互換関数orderedDaysOfWeekの単体テスト。
+ * 画面に並べる曜日の順(DAYS_MONDAY_FIRST)の単体テスト。
  */
-class AlarmListCompatTest {
+class DayLabelsTest {
 
     @Test
-    fun `月曜始まりでDayOfWeekの並びそのまま`() {
+    fun `月曜から日曜の順に並ぶ`() {
         val expected = listOf(
             DayOfWeek.MONDAY,
             DayOfWeek.TUESDAY,
@@ -21,11 +20,12 @@ class AlarmListCompatTest {
             DayOfWeek.SATURDAY,
             DayOfWeek.SUNDAY,
         )
-        assertEquals(expected, orderedDaysOfWeek())
+        assertEquals(expected, DAYS_MONDAY_FIRST)
     }
 
     @Test
     fun `7曜日を過不足なく含む`() {
-        assertEquals(DayOfWeek.entries.toSet(), orderedDaysOfWeek().toSet())
+        assertEquals(DayOfWeek.entries.toSet(), DAYS_MONDAY_FIRST.toSet())
+        assertEquals(7, DAYS_MONDAY_FIRST.size)
     }
 }

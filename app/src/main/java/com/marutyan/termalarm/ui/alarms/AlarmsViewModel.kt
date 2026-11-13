@@ -24,7 +24,7 @@ class AlarmsViewModel(
 
     /** 登録されている通常アラームの最新一覧を提供するStateFlow。開始と終了が異なるタームは除外する。 */
     val alarms: StateFlow<List<AlarmSchedule>> = repository.observeAll()
-        .map { list -> list.filter { it.startMinutes == it.endMinutes } }
+        .map { list -> list.filter { it.isSingleAlarm } }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),

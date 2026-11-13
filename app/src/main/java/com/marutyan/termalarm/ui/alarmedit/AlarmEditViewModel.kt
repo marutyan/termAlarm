@@ -1,13 +1,12 @@
 package com.marutyan.termalarm.ui.alarmedit
 
-import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.marutyan.termalarm.alarm.AlarmScheduler
+import com.marutyan.termalarm.alarm.ScheduleStore
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.ChallengeLevel
@@ -15,7 +14,9 @@ import com.marutyan.termalarm.domain.ChallengeTiming
 import com.marutyan.termalarm.domain.occurrenceCount
 import java.time.DayOfWeek
 import java.time.LocalDate
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 間隔選択チップに並べる既定値。これ以外の値は「他」から任意指定する。 */
 val INTERVAL_PRESETS_MINUTES = listOf(1, 3, 5, 10, 15)
@@ -26,15 +27,35 @@ const val CUSTOM_INTERVAL_MIN = 1
 /** 任意指定できる間隔の最大値(120分)。極端に長い間隔による計算不正を防ぐために必要。 */
 const val CUSTOM_INTERVAL_MAX = 120
 
+/** 新しく作るタームと通常アラームの既定の開始時刻(7:00)。深夜0時からの経過分。 */
+const val DEFAULT_START_MINUTES = 7 * 60
+
+/** 新しく作るタームの既定の終了時刻(9:00)。深夜0時からの経過分。 */
+const val DEFAULT_END_MINUTES = 9 * 60
+
 /** 保存を妨げる入力エラーの種類。ViewModelに文字列を持たせずUI側で解決するために用いる。 */
 enum class AlarmEditValidationError {
     /** 間隔が正の値でない */
     INTERVAL_NOT_POSITIVE,
     /** 間隔が範囲に対して大きすぎて2回以上鳴らない */
     INTERVAL_TOO_LARGE,
-    /** 不正なカスタム間隔 */
-    CUSTOM_INTERVAL_INVALID,
+    /** タームの開始と終了が同じ時刻。保存すると通常アラームに変わり、ホームから消えてしまう */
+    SAME_START_AND_END,
 }
+
+/**
+ * 「他」で入力された間隔の文字列を分へ変える。1〜120分の範囲外や数値でない場合はnullを返す。
+ * 範囲外の値を黙って別の値へ置き換えると、入れた値と違う間隔で保存されるため、受け付けずにOKを押せなくする。
+ */
+internal fun parseCustomIntervalMinutes(input: String): Int? =
+    input.toIntOrNull()?.takeIf { it in CUSTOM_INTERVAL_MIN..CUSTOM_INTERVAL_MAX }
+
+/**
+ * タームとして2回以上鳴らない間隔か。間隔の画面の「決定」と保存時の検証で同じ規則を使うために置く。
+ * 開始と終了が同じ時刻のときは別のエラーとして扱うため、ここではfalseを返す。
+ */
+internal fun isIntervalTooLarge(schedule: AlarmSchedule): Boolean =
+    !schedule.isSingleAlarm && occurrenceCount(schedule) <= 1
 
 /**
  * ターム編集画面の入力状態を表すデータクラス。
@@ -42,8 +63,8 @@ enum class AlarmEditValidationError {
  */
 data class AlarmEditUiState(
     val id: Long? = null,
-    val startMinutes: Int = 7 * 60,
-    val endMinutes: Int = 9 * 60,
+    val startMinutes: Int = DEFAULT_START_MINUTES,
+    val endMinutes: Int = DEFAULT_END_MINUTES,
     val isSingleAlarm: Boolean = false,
     val isVariableInterval: Boolean = false,
     val startIntervalMinutes: Int = 5,
@@ -56,49 +77,12 @@ data class AlarmEditUiState(
     val wakeCheck: Boolean = false,
     val isLoading: Boolean = false,
     val validationError: AlarmEditValidationError? = null,
+    // 保存の処理中。二度押しで新規のタームが2件できないよう、この間の保存は受け付けない
+    val isSaving: Boolean = false,
     val isSaved: Boolean = false,
+    // 削除した、または開いたタームが既に消えていた。どちらもシートを閉じる
     val isDeleted: Boolean = false,
 ) {
-    /** 互換用プロパティ。等間隔時や開始間隔を取得するために用いる。 */
-    val intervalMinutes: Int get() = startIntervalMinutes
-
-    /** 互換用セカンダリコンストラクタ。単一の間隔指定からUI状態を構築するために用いる。 */
-    constructor(
-        id: Long? = null,
-        startMinutes: Int = 7 * 60,
-        endMinutes: Int = 9 * 60,
-        intervalMinutes: Int,
-        repeatDays: Set<DayOfWeek> = emptySet(),
-        label: String = "",
-        enabled: Boolean = true,
-        challengeTiming: ChallengeTiming = ChallengeTiming.NEVER,
-        challenge: ChallengeLevel = ChallengeLevel.EASY,
-        wakeCheck: Boolean = false,
-        isLoading: Boolean = false,
-        validationError: AlarmEditValidationError? = null,
-        isSaved: Boolean = false,
-        isDeleted: Boolean = false,
-        isSingleAlarm: Boolean = false,
-    ) : this(
-        id = id,
-        startMinutes = startMinutes,
-        endMinutes = endMinutes,
-        isSingleAlarm = isSingleAlarm,
-        isVariableInterval = false,
-        startIntervalMinutes = intervalMinutes,
-        endIntervalMinutes = intervalMinutes,
-        repeatDays = repeatDays,
-        label = label,
-        enabled = enabled,
-        challengeTiming = challengeTiming,
-        challenge = challenge,
-        wakeCheck = wakeCheck,
-        isLoading = isLoading,
-        validationError = validationError,
-        isSaved = isSaved,
-        isDeleted = isDeleted,
-    )
-
     /**
      * UI状態を永続化・計算用のAlarmScheduleへ変換する。
      * skippedSessionStartは編集画面から変更しないため既存値をそのまま保持する。
@@ -125,42 +109,39 @@ data class AlarmEditUiState(
  */
 class AlarmEditViewModel(
     private val repository: AlarmRepository,
-    context: Context,
+    // 保存と予約の入れ直しを対で行う窓口。テストから予約の呼び出しを確かめられるよう差し替えられる形で受け取る
+    private val scheduleStore: ScheduleStore,
     alarmId: Long?,
     isSingleAlarm: Boolean = false,
 ) : ViewModel() {
-
-    private val appContext: Context = context.applicationContext
 
     var uiState by mutableStateOf(
         AlarmEditUiState(
             id = alarmId,
             isLoading = alarmId != null,
             isSingleAlarm = isSingleAlarm,
-            endMinutes = if (isSingleAlarm && alarmId == null) 7 * 60 else 9 * 60,
+            // 通常アラームは開始と終了を同じ時刻にする
+            endMinutes = if (isSingleAlarm && alarmId == null) DEFAULT_START_MINUTES else DEFAULT_END_MINUTES,
         ),
     )
         private set
 
-    private var loadedSkippedSessionStart: LocalDate? = null
+    // 開いた時点の有効・無効。保存時に、利用者がシートで切り替えたかどうかを見分けるために持つ
+    private var loadedEnabled: Boolean = true
 
     init {
-        val id = alarmId
-        if (id == null) {
-            uiState = uiState.copy(isLoading = false)
-        } else {
+        if (alarmId != null) {
             viewModelScope.launch {
-                val schedule = repository.getById(id)
+                val schedule = repository.getById(alarmId)
                 uiState = if (schedule != null) {
-                    loadedSkippedSessionStart = schedule.skippedSessionStart
-                    val isVariable = schedule.startIntervalMinutes != schedule.endIntervalMinutes
-                    val single = isSingleAlarm || (schedule.startMinutes == schedule.endMinutes)
+                    loadedEnabled = schedule.enabled
+                    val single = isSingleAlarm || schedule.isSingleAlarm
                     AlarmEditUiState(
                         id = schedule.id,
                         startMinutes = schedule.startMinutes,
                         endMinutes = if (single) schedule.startMinutes else schedule.endMinutes,
                         isSingleAlarm = single,
-                        isVariableInterval = isVariable,
+                        isVariableInterval = schedule.startIntervalMinutes != schedule.endIntervalMinutes,
                         startIntervalMinutes = schedule.startIntervalMinutes,
                         endIntervalMinutes = schedule.endIntervalMinutes,
                         repeatDays = schedule.repeatDays,
@@ -172,7 +153,8 @@ class AlarmEditViewModel(
                         isLoading = false,
                     )
                 } else {
-                    uiState.copy(isLoading = false)
+                    // 開く前に削除されていた。空の新規入力として見せると別のタームを作ってしまうため閉じる
+                    uiState.copy(isLoading = false, isDeleted = true)
                 }
             }
         }
@@ -196,42 +178,7 @@ class AlarmEditViewModel(
         uiState = revalidate(uiState.copy(endMinutes = minutes))
     }
 
-    /** 等間隔(単一間隔)を設定する。 */
-    fun setConstantInterval(minutes: Int) {
-        val clamped = minutes.coerceIn(CUSTOM_INTERVAL_MIN, CUSTOM_INTERVAL_MAX)
-        uiState = revalidate(
-            uiState.copy(
-                isVariableInterval = false,
-                startIntervalMinutes = clamped,
-                endIntervalMinutes = clamped,
-            ),
-        )
-    }
-
-    /** カスタム間隔を設定する(setConstantIntervalの別名)。 */
-    fun setCustomInterval(minutes: Int) {
-        setConstantInterval(minutes)
-    }
-
-    /** プリセット間隔を選択する。 */
-    fun selectPresetInterval(minutes: Int) {
-        setConstantInterval(minutes)
-    }
-
-    /** 加速間隔(開始・終了間隔)を設定する。 */
-    fun setVariableInterval(startInterval: Int, endInterval: Int) {
-        val clampedStart = startInterval.coerceIn(CUSTOM_INTERVAL_MIN, CUSTOM_INTERVAL_MAX)
-        val clampedEnd = endInterval.coerceIn(CUSTOM_INTERVAL_MIN, CUSTOM_INTERVAL_MAX)
-        uiState = revalidate(
-            uiState.copy(
-                isVariableInterval = true,
-                startIntervalMinutes = clampedStart,
-                endIntervalMinutes = clampedEnd,
-            ),
-        )
-    }
-
-    /** 間隔の種別(等間隔/加速)と値を一括設定する。 */
+    /** 間隔の種別(等間隔/加速)と値を一括設定する。値は1〜120分へ丸める。 */
     fun setInterval(isVariable: Boolean, startInterval: Int, endInterval: Int) {
         val clampedStart = startInterval.coerceIn(CUSTOM_INTERVAL_MIN, CUSTOM_INTERVAL_MAX)
         val clampedEnd = endInterval.coerceIn(CUSTOM_INTERVAL_MIN, CUSTOM_INTERVAL_MAX)
@@ -267,16 +214,6 @@ class AlarmEditViewModel(
         uiState = uiState.copy(challengeTiming = timing, challenge = level)
     }
 
-    /** 解除チャレンジの出題タイミングを設定する。 */
-    fun setChallengeTiming(timing: ChallengeTiming) {
-        uiState = uiState.copy(challengeTiming = timing)
-    }
-
-    /** 解除チャレンジの難易度を設定する。 */
-    fun setChallenge(level: ChallengeLevel) {
-        uiState = uiState.copy(challenge = level)
-    }
-
     /** 二度寝チェックの有無を設定する。 */
     fun setWakeCheck(wakeCheck: Boolean) {
         uiState = uiState.copy(wakeCheck = wakeCheck)
@@ -284,44 +221,79 @@ class AlarmEditViewModel(
 
     /**
      * 保存前の入力検証を行う。
-     * domain.occurrenceCountを用いて、鳴動回数が1回以上存在するかを確かめる。
+     * タームは開始と終了が別の時刻で、2回以上鳴ることを確かめる。通常アラームは時刻が1つなので確かめない。
      */
     private fun revalidate(state: AlarmEditUiState): AlarmEditUiState {
         val error = when {
             state.startIntervalMinutes <= 0 || (state.isVariableInterval && state.endIntervalMinutes <= 0) ->
                 AlarmEditValidationError.INTERVAL_NOT_POSITIVE
-            state.startMinutes != state.endMinutes && occurrenceCount(state.toSchedule(null)) <= 1 ->
-                AlarmEditValidationError.INTERVAL_TOO_LARGE
+            state.isSingleAlarm -> null
+            state.startMinutes == state.endMinutes -> AlarmEditValidationError.SAME_START_AND_END
+            isIntervalTooLarge(state.toSchedule(null)) -> AlarmEditValidationError.INTERVAL_TOO_LARGE
             else -> null
         }
         return state.copy(validationError = error)
     }
 
-    /** タームの変更または新規登録を保存する。 */
+    /**
+     * タームの変更または新規登録を保存する。
+     * 保存中・読み込み中は何もしない。二度押しで新規のタームが2件できるのを防ぐため。
+     */
     fun save() {
+        if (uiState.isSaving || uiState.isLoading || uiState.isSaved) return
         val validated = revalidate(uiState)
-        uiState = validated
-        if (validated.validationError != null) return
-        viewModelScope.launch {
-            val schedule = validated.toSchedule(loadedSkippedSessionStart)
-            val savedId = if (validated.id == null) {
-                repository.add(schedule)
-            } else {
-                repository.update(schedule)
-                validated.id
-            }
-            AlarmScheduler.reschedule(appContext, savedId)
-            // 登録したidを持たせる。持たせないと、続けてもう一度押したときにもう1件できてしまう
-            uiState = uiState.copy(id = savedId, isSaved = true)
+        if (validated.validationError != null) {
+            uiState = validated
+            return
         }
+        uiState = validated.copy(isSaving = true)
+        viewModelScope.launch {
+            // 保存の途中でシートが閉じてViewModelが破棄されても、書き込みと予約を途中で止めない
+            val savedId = withContext(NonCancellable) { persist(validated) }
+            uiState = if (savedId != null) {
+                // 登録したidを持たせる。持たせないと、続けてもう一度押したときにもう1件できてしまう
+                uiState.copy(id = savedId, isSaving = false, isSaved = true)
+            } else {
+                // 編集中に別の場所で削除されていた
+                uiState.copy(isSaving = false, isDeleted = true)
+            }
+        }
+    }
+
+    /**
+     * 入力内容を書き込み、予約を合わせる。保存したidを返す。編集中に行が削除されていた場合はnullを返す。
+     *
+     * 既存の行は保存の直前に読み直し、編集画面で扱わない列は最新の値を使う。
+     * 開いた時点の値で上書きすると、編集中に起きた自動オフや「タームを終了」を元に戻してしまうため。
+     * 有効・無効は、シートで切り替えた場合だけその値を使う。
+     */
+    private suspend fun persist(state: AlarmEditUiState): Long? {
+        val id = state.id
+        if (id == null) {
+            val schedule = state.toSchedule(existingSkippedSessionStart = null)
+            val newId = repository.add(schedule)
+            // 予約の窓口に追加の操作が無いため、登録した行を窓口経由で保存し直して予約を入れる
+            scheduleStore.update(schedule.copy(id = newId))
+            return newId
+        }
+        val latest = repository.getById(id) ?: return null
+        val enabled = if (state.enabled != loadedEnabled) state.enabled else latest.enabled
+        scheduleStore.update(
+            state.toSchedule(existingSkippedSessionStart = latest.skippedSessionStart).copy(enabled = enabled),
+        )
+        return id
     }
 
     /** タームを削除する。 */
     fun delete() {
         val id = uiState.id ?: return
+        if (uiState.isSaving) return
         viewModelScope.launch {
-            repository.delete(uiState.toSchedule(loadedSkippedSessionStart).copy(id = id))
-            AlarmScheduler.cancel(appContext, id)
+            withContext(NonCancellable) {
+                // 予約の窓口に削除の操作が無いため、先にオフにして予約を取り消してから行を消す
+                scheduleStore.setEnabled(id, false)
+                repository.delete(uiState.toSchedule(existingSkippedSessionStart = null).copy(id = id))
+            }
             uiState = uiState.copy(isDeleted = true)
         }
     }
@@ -330,11 +302,11 @@ class AlarmEditViewModel(
 /** 依存注入を用いずにViewModelを生成するファクトリクラス。通常アラームとしての起動フラグを保持する。 */
 class AlarmEditViewModelFactory(
     private val repository: AlarmRepository,
-    private val context: Context,
+    private val scheduleStore: ScheduleStore,
     private val alarmId: Long?,
     private val isSingleAlarm: Boolean = false,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        AlarmEditViewModel(repository, context, alarmId, isSingleAlarm) as T
+        AlarmEditViewModel(repository, scheduleStore, alarmId, isSingleAlarm) as T
 }

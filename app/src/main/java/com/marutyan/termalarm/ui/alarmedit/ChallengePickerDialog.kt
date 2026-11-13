@@ -2,7 +2,6 @@ package com.marutyan.termalarm.ui.alarmedit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -77,10 +77,8 @@ fun ChallengePickerDialog(
     )
 
     Dialog(
-        onDismissRequest = {
-            onConfirm(timing, level)
-            onDismiss()
-        },
+        // 外側を押したときや戻る操作では、他のダイアログと同じく変更を捨てて閉じる
+        onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
@@ -125,7 +123,8 @@ fun ChallengePickerDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(
+                                .selectable(
+                                    selected = isSelected,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = ripple(),
                                     role = Role.RadioButton,
@@ -193,60 +192,25 @@ fun ChallengePickerDialog(
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            // Easy
-                            val isEasy = level == ChallengeLevel.EASY
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 84.dp, height = 44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isEasy) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            listOf(ChallengeLevel.EASY, ChallengeLevel.HARD).forEach { option ->
+                                val isSelected = level == option
+                                SelectableChip(
+                                    selected = isSelected,
+                                    onClick = { level = option },
+                                    shape = RoundedCornerShape(10.dp),
+                                    selectedColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedColor = Color.Transparent,
+                                    unselectedBorderColor = MaterialTheme.colorScheme.outline,
+                                    modifier = Modifier.size(width = 84.dp, height = 44.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (option == ChallengeLevel.HARD) R.string.challenge_level_hard else R.string.challenge_level_easy,
+                                        ),
+                                        fontSize = 14.sp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isEasy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        shape = RoundedCornerShape(10.dp),
-                                    )
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(),
-                                        onClick = { level = ChallengeLevel.EASY },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.challenge_level_easy),
-                                    fontSize = 14.sp,
-                                    color = if (isEasy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-
-                            // Hard
-                            val isHard = level == ChallengeLevel.HARD
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 84.dp, height = 44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isHard) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isHard) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        shape = RoundedCornerShape(10.dp),
-                                    )
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(),
-                                        onClick = { level = ChallengeLevel.HARD },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.challenge_level_hard),
-                                    fontSize = 14.sp,
-                                    color = if (isHard) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                }
                             }
                         }
                     }
@@ -259,58 +223,12 @@ fun ChallengePickerDialog(
                         modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 9.dp),
                     )
 
-                    // ボタン行（キャンセル・決定）
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // キャンセルボタン（元の値のまま閉じる）
-                        Box(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = onDismiss,
-                                )
-                                .padding(horizontal = 20.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.cancel),
-                                fontSize = 14.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        // 決定ボタン（変更を確定して閉じる）
-                        Box(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(MaterialTheme.colorScheme.primary)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = {
-                                        onConfirm(timing, level)
-                                    },
-                                )
-                                .padding(horizontal = 24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.decide),
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
-                    }
+                    // ボタン行（キャンセル・決定）。キャンセルは元の値のまま閉じ、決定で変更を確定する
+                    CancelDecideButtons(
+                        onCancel = onDismiss,
+                        onDecide = { onConfirm(timing, level) },
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
+                    )
                 }
             }
         }

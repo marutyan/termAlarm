@@ -107,7 +107,8 @@ class OverflowMenuTest {
         composeTestRule.onNodeWithContentDescription(string(R.string.nav_record)).assertExists()
         composeTestRule.onNodeWithContentDescription(string(R.string.nav_timer)).assertExists()
         composeTestRule.onNodeWithContentDescription(string(R.string.nav_stopwatch)).assertExists()
-        composeTestRule.onNodeWithContentDescription(string(R.string.nav_settings)).assertDoesNotExist()
+        // 設定は帯に並べず、上の帯のメニューから開く
+        composeTestRule.onNodeWithContentDescription("設定").assertDoesNotExist()
     }
 
     // ターム（ホーム）画面で上部の帯と三点メニューが表示されることを検証する
