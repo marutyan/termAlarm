@@ -193,6 +193,32 @@ fun withOneShotStartRule(before: AlarmSchedule?, edited: AlarmSchedule, now: Zon
 }
 
 /**
+ * オフのタームをオンにしたときの内容を返す。保存はしない。
+ * 一回きりのタームが範囲の途中なら、[withOneShotStartRule]に従って翌日から鳴らす。
+ * スイッチでオンにする経路と、テスト用の差し替えとで同じ規則を通すため、ここだけで決める。
+ */
+fun scheduleWhenEnabled(before: AlarmSchedule, now: ZonedDateTime): AlarmSchedule =
+    withOneShotStartRule(before, before.copy(enabled = true), now)
+
+/**
+ * 鳴っていた回を止めたときに、一回きりのタームが鳴り終わったか（自動でオフにするか）を判定してよいかを返す。
+ *
+ * 二度寝チェックを止めたときは判定しない。範囲の外の確認であり、その前に利用者がオンへ戻していれば、
+ * ここでまたオフにしてしまう。
+ * 止めた回のセッションが飛ばす印の付いたセッション（skippedSessionStart）と同じときも判定しない。
+ * 「タームを終了」ならすでにオフにしてある。範囲の途中でオンにした・時刻を変えたことで今日を飛ばした場合は、
+ * 翌日のぶんが残っているのに「次の回が別のセッション」と判定され、オフになって翌日も鳴らなくなる。
+ */
+fun shouldCheckOneShotFinishedOnStop(
+    schedule: AlarmSchedule,
+    occurrenceAt: ZonedDateTime,
+    isWakeCheck: Boolean,
+): Boolean {
+    if (isWakeCheck) return false
+    return schedule.skippedSessionStart != sessionStartDate(schedule, occurrenceAt)
+}
+
+/**
  * atで鳴っている回より後に残っている、そのセッション内の鳴動回数（現在鳴っている回は含めない）。
  * 例: 7:00〜9:00・5分間隔（全25回）で7:05（2回目）が鳴っている場合、7:10〜9:00の23回を返す。
  * 鳴動画面の「あと23回」表示と、「今日はもう止める」でキャンセルする対象回数に使う
@@ -371,12 +397,16 @@ fun wakeCheckTime(schedule: AlarmSchedule, lastDismissedAt: ZonedDateTime, wakeC
 }
 
 /**
- * 保存しておいた二度寝チェックの予約時刻（epoch milli）を、全予約の入れ直しで戻すかを返す。
- * まだ来ていなければ戻し、今以前なら戻さずに捨てる。再起動で電源が切れていた間に過ぎた確認を
+ * 保存しておいた二度寝チェックの予約時刻（pendingWakeCheckAt、epoch milli）を、全予約の入れ直しで戻すかを返す。
+ * 二度寝チェックが有効で、時刻がまだ来ていなければ戻す。今以前なら戻さずに捨てる。再起動で電源が切れていた間に過ぎた確認を
  * 後から鳴らすと、もう起きている利用者を驚かせるため。
  */
-fun shouldRestoreWakeCheck(pendingAtMillis: Long, now: ZonedDateTime): Boolean =
-    pendingAtMillis > now.toInstant().toEpochMilli()
+fun shouldRestoreWakeCheck(schedule: AlarmSchedule, now: ZonedDateTime): Boolean {
+    val pendingAtMillis = schedule.pendingWakeCheckAt ?: return false
+    // 予約した後に編集で二度寝チェックを切っていれば、時刻が残っていても戻さない
+    if (!schedule.wakeCheck) return false
+    return pendingAtMillis > now.toInstant().toEpochMilli()
+}
 
 /**
  * そのセッションにおいて起床確認を行うべきかを判定する。

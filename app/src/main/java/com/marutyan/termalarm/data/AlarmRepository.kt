@@ -2,6 +2,7 @@ package com.marutyan.termalarm.data
 
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.scheduleAfterSessionEnd
+import com.marutyan.termalarm.domain.scheduleWhenEnabled
 import java.time.ZonedDateTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -30,6 +31,19 @@ class AlarmRepository(private val dao: AlarmDao) {
 
     // 予約中の二度寝チェックの時刻（epoch milli）を保存する。予約を取り消した、または鳴った後はnullを渡す
     suspend fun setPendingWakeCheck(id: Long, atMillis: Long?) = dao.setPendingWakeCheck(id, atMillis)
+
+    /**
+     * タームをオンにして保存する。規則は[scheduleWhenEnabled]が持ち、ここは読み込みと保存だけを行う。
+     * 一回きりのタームを範囲の途中でオンにして今日を飛ばすときだけ、行全体を書く。
+     * それ以外は有効のフラグだけを書く。行全体を読んで書き戻すと、その間に入った別の書き込みを上書きしうるため。
+     * 保存した後のタームを返す。対象idのアラームが存在しない場合は何もせずnullを返す。
+     */
+    suspend fun turnOn(id: Long, now: ZonedDateTime): AlarmSchedule? {
+        val before = getById(id) ?: return null
+        val enabled = scheduleWhenEnabled(before, now)
+        if (enabled.skippedSessionStart != before.skippedSessionStart) update(enabled) else setEnabled(id, true)
+        return enabled
+    }
 
     /**
      * 「タームを終了」を保存する。atが属するセッションの残りの鳴動をすべて対象外にし、

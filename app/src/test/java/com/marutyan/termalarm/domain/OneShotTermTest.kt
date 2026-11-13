@@ -193,4 +193,46 @@ class OneShotTermTest {
         val reInterval = oneShot().copy(startIntervalMinutes = 3, endIntervalMinutes = 3)
         assertNull(withOneShotStartRule(oneShot(), reInterval, now).skippedSessionStart)
     }
+
+    // --- 止めたときに鳴り終わりを判定するか ---
+
+    @Test
+    fun `範囲の途中で時刻を変えて今日を飛ばしたタームは、鳴っていた回を止めてもオフにならない`() {
+        // 19:00の回が鳴っている間に終了時刻を19:20へ変えて保存した。規則で今日のセッションが飛ばされる
+        val edited = withOneShotStartRule(oneShot(), oneShot().copy(endMinutes = 19 * 60 + 20), at(19, 0))
+        assertEquals(at(19, 0).toLocalDate(), edited.skippedSessionStart)
+        // 鳴り終わりの判定にかけると「次の回が別のセッション」でオフになり、翌日も鳴らなくなる
+        assertTrue(isOneShotSessionFinished(edited, at(19, 1)))
+        // だから判定にかけない。オンのまま翌日の1回目が次の回になる
+        assertFalse(shouldCheckOneShotFinishedOnStop(edited, at(19, 0), isWakeCheck = false))
+        assertEquals(at(18, 55).plusDays(1), nextTrigger(edited, at(19, 1)))
+    }
+
+    @Test
+    fun `範囲の途中でオフからオンにしたタームも、鳴っていた回を止めてオフにならない`() {
+        val enabled = scheduleWhenEnabled(oneShot(enabled = false), at(19, 0))
+        assertTrue(enabled.enabled)
+        assertEquals(at(19, 0).toLocalDate(), enabled.skippedSessionStart)
+        assertFalse(shouldCheckOneShotFinishedOnStop(enabled, at(19, 0), isWakeCheck = false))
+    }
+
+    @Test
+    fun `範囲の外でオンにしたときは今日を飛ばさない`() {
+        val enabled = scheduleWhenEnabled(oneShot(enabled = false), at(18, 0))
+        assertEquals(oneShot(), enabled)
+    }
+
+    @Test
+    fun `二度寝チェックを止めたときは鳴り終わりを判定しない`() {
+        // 自動でオフになった後、確認の前に利用者がオンへ戻した。確認を止めてもまたオフにしない
+        assertFalse(shouldCheckOneShotFinishedOnStop(oneShot(), at(19, 15), isWakeCheck = true))
+    }
+
+    @Test
+    fun `飛ばす印の無いセッションの回を止めたときは鳴り終わりを判定する`() {
+        assertTrue(shouldCheckOneShotFinishedOnStop(oneShot(), at(19, 10), isWakeCheck = false))
+        // 前日を飛ばす印が残っていても、今日の回なら判定する
+        val skippedYesterday = oneShot(skipped = at(19, 0).minusDays(1).toLocalDate())
+        assertTrue(shouldCheckOneShotFinishedOnStop(skippedYesterday, at(19, 10), isWakeCheck = false))
+    }
 }

@@ -39,11 +39,17 @@ class HomeViewModel(
      * 保存するだけでなく予約も入れ直す。保存だけだと、切り替えても鳴らない・鳴り続けるため。
      */
     fun toggleEnabled(schedule: AlarmSchedule, enabled: Boolean) {
-        viewModelScope.launch { scheduleStore.setEnabled(schedule.id, enabled) }
+        viewModelScope.launch {
+            cardEditMutex.withLock { scheduleStore.setEnabled(schedule.id, enabled) }
+        }
     }
 
-    /** 曜日の切り替えを1件ずつ順に行うための鍵。続けて押したとき、読み直しと書き込みが入れ違って片方が消えないようにする。 */
-    private val dayToggleMutex = Mutex()
+    /**
+     * カードの上の操作（有効・無効の切り替えと曜日の切り替え）を1件ずつ順に行うための鍵。
+     * 曜日の保存は行全体を書き戻すため、続けて押したときに読み直しと書き込みが入れ違うと、
+     * 先の操作の結果が古い行で上書きされて消える。
+     */
+    private val cardEditMutex = Mutex()
 
     /**
      * カードの上で押された曜日を、繰り返す曜日へ入れたり外したりする。
@@ -53,7 +59,7 @@ class HomeViewModel(
      */
     fun toggleDay(id: Long, day: DayOfWeek) {
         viewModelScope.launch {
-            dayToggleMutex.withLock {
+            cardEditMutex.withLock {
                 val latest = repository.getById(id) ?: return@withLock
                 val days = if (day in latest.repeatDays) latest.repeatDays - day else latest.repeatDays + day
                 scheduleStore.update(latest.copy(repeatDays = days))

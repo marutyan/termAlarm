@@ -23,10 +23,16 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
 
         // Receiverが受け取るContextは短命なので、アプリ全体のものへ持ち替える
         val appContext = context.applicationContext
-        // 鳴動の2時間前。予約し直せば事前通知の掲示までAlarmSchedulerが面倒を見る
-        if (intent.action == ACTION_UPCOMING) {
-            runAsync { AlarmScheduler.reschedule(appContext, id) }
-            return
+        when (intent.action) {
+            // 鳴動の2時間前。予約し直せば事前通知の掲示までAlarmSchedulerが面倒を見る
+            ACTION_UPCOMING -> {
+                runAsync { AlarmScheduler.reschedule(appContext, id) }
+                return
+            }
+            // actionの無い鳴動と二度寝チェックは、この下で鳴らす
+            null, ACTION_WAKE_CHECK -> Unit
+            // 知らないactionは捨てる。以前の版の予約や通知から届いたものを鳴動と取り違えて鳴らさないため
+            else -> return
         }
 
         // 二度寝チェックは通常の鳴動と同じ流れで鳴らす。止めたときに

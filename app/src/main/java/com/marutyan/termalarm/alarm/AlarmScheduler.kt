@@ -12,6 +12,7 @@ import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.isOneShotSessionFinished
 import com.marutyan.termalarm.domain.nextTriggerAfterFiring
 import com.marutyan.termalarm.domain.remainingOccurrenceCount
+import com.marutyan.termalarm.domain.shouldCheckOneShotFinishedOnStop
 import com.marutyan.termalarm.domain.shouldPerformWakeCheck
 import com.marutyan.termalarm.domain.shouldRestoreWakeCheck
 import com.marutyan.termalarm.domain.withOneShotStartRule
@@ -36,6 +37,24 @@ internal enum class AlarmReservation(val action: String?) {
 
     // 範囲の最後の回を止めた後に1回だけ鳴らす二度寝チェック
     WAKE_CHECK(ACTION_WAKE_CHECK),
+}
+
+/**
+ * タームの保存（編集画面の保存、曜日の切り替えなど）で取り消す予約の種類を返す。
+ * beforeは保存済みの内容で、無ければnull。afterは保存する内容。
+ * オンのまま保存するなら何も取り消さず、予約の入れ直しに任せる。
+ * オンからオフにしたなら、利用者が切ったので二度寝チェックまですべて取り消す。
+ * もともとオフ（鳴り終わって自動でオフになったなど）なら、最後の回の後の二度寝チェックは残す。
+ * どの場合も、二度寝チェックを切った保存なら確認の予約を取り消す。残すと切ったのに鳴り、再起動の後にも戻る。
+ * 本番とテスト用の差し替えとで同じ規則を通すため、ここだけで決める。
+ */
+internal fun reservationsToCancelOnSave(before: AlarmSchedule?, after: AlarmSchedule): Set<AlarmReservation> {
+    val byEnabled = when {
+        after.enabled -> emptySet()
+        before?.enabled == true -> AlarmReservation.entries.toSet()
+        else -> AlarmScheduler.RESERVATIONS_WITHOUT_NEXT
+    }
+    return if (after.wakeCheck) byEnabled else byEnabled + AlarmReservation.WAKE_CHECK
 }
 
 /**
@@ -64,6 +83,13 @@ object AlarmScheduler {
      */
     internal val RESERVATIONS_WITHOUT_NEXT: Set<AlarmReservation> =
         setOf(AlarmReservation.RINGING, AlarmReservation.UPCOMING)
+
+    /**
+     * 「タームを終了」で取り消す予約。そのセッションでは二度寝チェックをしない（docs/SPEC.md「二度寝チェック」）ため、
+     * 最後の回を止めたときに入った確認も消す。鳴動と事前通知は、この後の次回の入れ直しで決まる。
+     */
+    internal val RESERVATIONS_CANCELLED_ON_SESSION_END: Set<AlarmReservation> =
+        setOf(AlarmReservation.WAKE_CHECK)
 
     // 指定idのアラームをRepositoryから読み直し、次の1回を再計算して登録し直す。
     // 削除済み・見つからない場合は予約を取り消すだけにする
@@ -109,10 +135,10 @@ object AlarmScheduler {
         }
     }
 
-    // 保存しておいた二度寝チェックの予約を、まだ来ていなければ入れ直し、過ぎていれば捨てる
+    // 保存しておいた二度寝チェックの予約を、戻すべきなら入れ直し、過ぎているか確認を切っていれば捨てる
     private suspend fun restorePendingWakeCheck(context: Context, schedule: AlarmSchedule, now: ZonedDateTime) {
         val atMillis = schedule.pendingWakeCheckAt ?: return
-        if (shouldRestoreWakeCheck(atMillis, now)) {
+        if (shouldRestoreWakeCheck(schedule, now)) {
             registerWakeCheck(context, schedule.id, ZonedDateTime.ofInstant(Instant.ofEpochMilli(atMillis), now.zone))
         } else {
             cancelReservations(context, schedule.id, setOf(AlarmReservation.WAKE_CHECK))
@@ -139,17 +165,17 @@ object AlarmScheduler {
     /**
      * 有効・無効を切り替え、予約もそれに合わせる。
      * 保存だけだと、オンにしても鳴らず、オフにしても鳴り続ける。
-     * オンにするときは、一回きりのタームが範囲の途中なら翌日から鳴らす（[withOneShotStartRule]）。
+     * オンにするときは、一回きりのタームが範囲の途中なら翌日から鳴らす（AlarmRepository.turnOn()）。
      */
     suspend fun setEnabled(context: Context, id: Long, enabled: Boolean) {
         val repo = repository(context)
-        val before = repo.getById(id)
-        if (enabled && before != null) {
-            repo.update(withOneShotStartRule(before, before.copy(enabled = true), ZonedDateTime.now()))
+        if (enabled) {
+            repo.turnOn(id, ZonedDateTime.now())
+            reschedule(context, id)
         } else {
-            repo.setEnabled(id, enabled)
+            repo.setEnabled(id, false)
+            cancel(context, id)
         }
-        if (enabled) reschedule(context, id) else cancel(context, id)
     }
 
     /**
@@ -160,15 +186,10 @@ object AlarmScheduler {
     suspend fun updateSchedule(context: Context, schedule: AlarmSchedule) {
         val repo = repository(context)
         val before = repo.getById(schedule.id)
-        val wasEnabled = before?.enabled == true
         repo.update(withOneShotStartRule(before, schedule, ZonedDateTime.now()))
-        when {
-            schedule.enabled -> reschedule(context, schedule.id)
-            // 保存でオンからオフにした。利用者が切ったので二度寝チェックも片付ける
-            wasEnabled -> cancel(context, schedule.id)
-            // 鳴り終わって既にオフになっていたタームの保存。最後の回の後の二度寝チェックは残す
-            else -> cancelReservations(context, schedule.id, RESERVATIONS_WITHOUT_NEXT)
-        }
+        // どれを取り消すかは[reservationsToCancelOnSave]が決める
+        cancelReservations(context, schedule.id, reservationsToCancelOnSave(before, schedule))
+        if (schedule.enabled) reschedule(context, schedule.id)
     }
 
     /**
@@ -196,6 +217,8 @@ object AlarmScheduler {
      * 鳴動画面の「停止」、および無操作タイムアウト時に呼ぶ。
      * 曜日を指定していないタームはここで鳴り終わりを判定し、自分でオフにする。
      * そうでなければ次の1回を予約し直す。
+     * 二度寝チェックを止めたときと、今日を飛ばす印の付いたセッションの回を止めたときは、
+     * 鳴り終わりを判定しない（[shouldCheckOneShotFinishedOnStop]）。
      */
     suspend fun onStopped(
         context: Context,
@@ -204,7 +227,10 @@ object AlarmScheduler {
         isWakeCheck: Boolean = false,
     ) {
         val schedule = repository(context).getById(id)
-        if (!disableIfOneShotFinished(context, id)) {
+        val disabled = schedule != null &&
+            shouldCheckOneShotFinishedOnStop(schedule, occurrenceAt, isWakeCheck) &&
+            disableIfOneShotFinished(context, id)
+        if (!disabled) {
             reschedule(context, id)
         }
         // 二度寝チェックを止めたときは、もう一度チェックを入れない。そのセッションはここで終わる
@@ -265,9 +291,7 @@ object AlarmScheduler {
     suspend fun onSessionEnded(context: Context, id: Long, occurrenceAt: ZonedDateTime) {
         // 終了の規則と保存はAlarmRepository.endTodaySession()に一本化する
         val ended = repository(context).endTodaySession(id, occurrenceAt, ZonedDateTime.now()) ?: return
-        // 「タームを終了」したセッションでは二度寝チェックをしない（docs/SPEC.md「二度寝チェック」）。
-        // 最後の回を止めたときに入った確認も、ここで取り消す
-        cancelReservations(context, id, setOf(AlarmReservation.WAKE_CHECK))
+        cancelReservations(context, id, RESERVATIONS_CANCELLED_ON_SESSION_END)
         // オフになったタームは次の回が無いため、鳴動と事前通知の予約が片付く
         scheduleNextOccurrence(context, ended)
     }
