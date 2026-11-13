@@ -9,6 +9,7 @@ import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.AppSettings
 import com.marutyan.termalarm.domain.ChallengeLevel
 import com.marutyan.termalarm.domain.ChallengeTiming
+import com.marutyan.termalarm.domain.GameQuestion
 import com.marutyan.termalarm.domain.GameType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -395,5 +396,62 @@ class SkipGameViewModelTest {
 
         assertTrue(viewModel.uiState.isSuccess)
         assertEquals(listOf(id), scheduleStore.rescheduled + scheduleStore.cancelled)
+    }
+
+    // 正解で次へ進むときも、不正解で出し直すときも、直前と同じ種類を出さない
+    @Test
+    fun `出題できる種類が複数あれば直前と同じ種類を続けて出さない`() = runTest {
+        val id = addHardSchedule()
+        settingsRepository.update {
+            AppSettings(enabledGames = setOf(GameType.ARITHMETIC, GameType.TRANSCRIBE, GameType.COLOR_WORD))
+        }
+
+        repeat(30) { seed ->
+            val viewModel = SkipGameViewModel(
+                repository = alarmRepository,
+                alarmId = id,
+                hasShakeSensor = false,
+                occurrenceIndex = 3,
+                random = Random(seed),
+                settingsRepository = settingsRepository,
+                timePattern = { TEST_TIME_PATTERN },
+            )
+            advanceUntilIdle()
+
+            var previousType = viewModel.uiState.question!!.type
+            repeat(5) {
+                viewModel.submitAnswer("WRONG")
+                val type = viewModel.uiState.question!!.type
+                assertNotEquals("seed=$seed 不正解の出し直し", previousType, type)
+                previousType = type
+            }
+            viewModel.submitAnswer(viewModel.uiState.question!!.correctAnswer)
+            assertNotEquals("seed=$seed 次の問題", previousType, viewModel.uiState.question!!.type)
+        }
+    }
+
+    // HARDの最終回は3問。光った順を再現だけを有効にすると、同じ種類が続き、問題が進むたびに5、6、7と伸びる
+    @Test
+    fun `光った順を再現は同じ鳴動の中で問題が進むほど長くなる`() = runTest {
+        val id = addHardSchedule()
+        settingsRepository.update { AppSettings(enabledGames = setOf(GameType.SEQUENCE_RECALL)) }
+
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = false,
+            occurrenceIndex = 3,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+
+        val lengths = mutableListOf<Int>()
+        repeat(3) {
+            val q = viewModel.uiState.question as GameQuestion.SequenceRecall
+            lengths += q.sequence.size
+            viewModel.submitAnswer(q.correctAnswer)
+        }
+        assertEquals(listOf(5, 6, 7), lengths)
     }
 }

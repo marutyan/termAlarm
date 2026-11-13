@@ -179,9 +179,19 @@ class SkipGameViewModel(
         FALLBACK_TIME_PATTERN
     }
 
-    // 新しい問題と、出題ごとに一意な番号をそろえて入れる。問題の差し替えは必ずここを通す
+    // 新しい問題と、出題ごとに一意な番号をそろえて入れる。問題の差し替えは必ずここを通す。
+    // 今出ている問題の種類を「前の種類」として渡し、不正解の出し直しも含めて同じ種類を続けない。
+    // 問題番号は、呼び出し側が先に進めたcurrentQuestionIndexを使う
     private fun SkipGameUiState.withNewQuestion(): SkipGameUiState =
-        copy(question = generateGameQuestion(random, allowedTypes), questionId = questionId + 1)
+        copy(
+            question = generateGameQuestion(
+                random = random,
+                allowedTypes = allowedTypes,
+                previousType = question?.type,
+                questionIndex = currentQuestionIndex,
+            ),
+            questionId = questionId + 1,
+        )
 
     /**
      * ユーザーの回答を判定する。

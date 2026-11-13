@@ -37,8 +37,24 @@ enum class StroopColor(val label: String, val rgb: Long) {
     ORANGE("橙", 0xFFFB8C00),
 }
 
-// 光った順を再現ゲームで選ぶ数字の個数。短期記憶として負荷が高すぎず寝起きに集中を要する5つとする。
-private const val SEQUENCE_RECALL_COUNT = 5
+// 光った順を再現ゲームの1問目で光らせる数の個数。短期記憶として負荷が高すぎず寝起きに集中を要する5つとする。
+private const val SEQUENCE_RECALL_BASE_LENGTH = 5
+
+// 光った順を再現ゲームで光らせる数の上限。画面のセルは1〜9の9個で、同じ数は2回光らせないため9を超えられない
+private const val SEQUENCE_RECALL_MAX_LENGTH = 9
+
+// 足し算・引き算で使う数の範囲（2桁）。上限は含まない
+private const val ADD_SUB_OPERAND_MIN = 10
+private const val ADD_SUB_OPERAND_UNTIL = 100
+
+// 掛け算の2桁側（割り算では答え）の範囲。上限は含まない。
+// 十の位を1か2に抑え、九九2回と足し算1回で解ける手間にして、2桁どうしの足し算・引き算とそろえる
+private const val MUL_DIV_TWO_DIGIT_MIN = 11
+private const val MUL_DIV_TWO_DIGIT_UNTIL = 30
+
+// 掛け算の1桁側（割り算では割る数）の範囲。上限は含まない。×1と×2は手間が少なすぎるため外す
+private const val MUL_DIV_ONE_DIGIT_MIN = 3
+private const val MUL_DIV_ONE_DIGIT_UNTIL = 10
 
 // 神経衰弱ゲームでそろえるペアの総数。3×4の12枚を6種類の絵柄2枚ずつで構成するために用いる。
 private const val MEMORY_PAIRS_COUNT = 6
@@ -64,6 +80,9 @@ enum class GameType {
 
 // 図形を数えるゲームで出す図形の種類
 enum class ShapeKind { CIRCLE, SQUARE, TRIANGLE, STAR }
+
+// 計算ゲームの演算の種類。画面はこれを見て記号（+ − × ÷）を出す
+enum class ArithmeticOperator { PLUS, MINUS, TIMES, DIVIDE }
 
 /**
  * 加速度センサーが無いと出題できない種類。
@@ -99,11 +118,11 @@ fun canToggleGame(enabled: Set<GameType>, game: GameType, hasAccelerometer: Bool
 sealed class GameQuestion(val type: GameType) {
     abstract val correctAnswer: String
 
-    // 2桁の足し算・引き算。left、right、isAdditionで式を表し、correctAnswerは計算結果の文字列
+    // 四則演算の1問。「left operator right」の式を表し、correctAnswerは計算結果（0以上の整数）の文字列
     data class Arithmetic(
         val left: Int,
         val right: Int,
-        val isAddition: Boolean,
+        val operator: ArithmeticOperator,
         override val correctAnswer: String,
     ) : GameQuestion(GameType.ARITHMETIC)
 
@@ -148,7 +167,8 @@ sealed class GameQuestion(val type: GameType) {
     }
 
     /**
-     * 1〜9の中から重複なしで選んだ5つの並びを記憶させ、同じ順にタップさせる問題データ。
+     * 1〜9の中から重複なしで選んだ並びを記憶させ、同じ順にタップさせる問題データ。
+     * 並びの長さは同じ鳴動の中で問題が進むほど伸びる（[sequenceRecallLength]）。
      * 順番のリストを保持し、画面が点灯させた順と同じカンマ区切りの文字列を正解として判定に用いる。
      */
     data class SequenceRecall(
@@ -177,18 +197,37 @@ sealed class GameQuestion(val type: GameType) {
     }
 }
 
-// 2桁の足し算・引き算を1問作る
-private fun generateArithmetic(random: Random): GameQuestion.Arithmetic {
-    val a = random.nextInt(10, 100)
-    val b = random.nextInt(10, 100)
-    val isAddition = random.nextBoolean()
-    // 引き算では答えが負にならないよう大きい方を左に置く。回答用のテンキーに符号が無く、
-    // 負の答えは入力する手段が無いため。寝起きに負の数を計算させる必要も無い。
-    val left = if (isAddition || a >= b) a else b
-    val right = if (isAddition || a >= b) b else a
-    val answer = if (isAddition) left + right else left - right
-    return GameQuestion.Arithmetic(left, right, isAddition, answer.toString())
-}
+/**
+ * 四則演算を1問作る。演算は4種類から等しい確率で選ぶ。
+ * 回答用のテンキーに符号も小数点も無いため、答えは必ず0以上の整数にする。
+ */
+private fun generateArithmetic(random: Random): GameQuestion.Arithmetic =
+    when (ArithmeticOperator.entries[random.nextInt(ArithmeticOperator.entries.size)]) {
+        ArithmeticOperator.PLUS -> {
+            val a = random.nextInt(ADD_SUB_OPERAND_MIN, ADD_SUB_OPERAND_UNTIL)
+            val b = random.nextInt(ADD_SUB_OPERAND_MIN, ADD_SUB_OPERAND_UNTIL)
+            GameQuestion.Arithmetic(a, b, ArithmeticOperator.PLUS, (a + b).toString())
+        }
+        ArithmeticOperator.MINUS -> {
+            val a = random.nextInt(ADD_SUB_OPERAND_MIN, ADD_SUB_OPERAND_UNTIL)
+            val b = random.nextInt(ADD_SUB_OPERAND_MIN, ADD_SUB_OPERAND_UNTIL)
+            // 答えが負にならないよう大きい方を左に置く。寝起きに負の数を計算させる必要も無い
+            val left = maxOf(a, b)
+            val right = minOf(a, b)
+            GameQuestion.Arithmetic(left, right, ArithmeticOperator.MINUS, (left - right).toString())
+        }
+        ArithmeticOperator.TIMES -> {
+            val twoDigit = random.nextInt(MUL_DIV_TWO_DIGIT_MIN, MUL_DIV_TWO_DIGIT_UNTIL)
+            val oneDigit = random.nextInt(MUL_DIV_ONE_DIGIT_MIN, MUL_DIV_ONE_DIGIT_UNTIL)
+            GameQuestion.Arithmetic(twoDigit, oneDigit, ArithmeticOperator.TIMES, (twoDigit * oneDigit).toString())
+        }
+        ArithmeticOperator.DIVIDE -> {
+            // 掛け算の逆として作る。割られる数を答えと割る数の積にするため、必ず割り切れて答えは正の整数になる
+            val quotient = random.nextInt(MUL_DIV_TWO_DIGIT_MIN, MUL_DIV_TWO_DIGIT_UNTIL)
+            val divisor = random.nextInt(MUL_DIV_ONE_DIGIT_MIN, MUL_DIV_ONE_DIGIT_UNTIL)
+            GameQuestion.Arithmetic(quotient * divisor, divisor, ArithmeticOperator.DIVIDE, quotient.toString())
+        }
+    }
 
 // 1〜12をシャッフルして並べ、昇順タップの正解列（"1,2,...,12"）を持つ問題を作る
 private fun generateSequentialTap(random: Random): GameQuestion.SequentialTap {
@@ -228,11 +267,18 @@ private fun generateColorWord(random: Random): GameQuestion.ColorWord {
 }
 
 /**
- * 1〜9から重複なしで5つ選んだ並びを記憶・再現させるゲームの問題を生成する。
- * 選んだ5つの数列を保持し、順序通りにカンマ区切りで結合した文字列を正解として返す。
+ * 光った順を再現ゲームで光らせる数の個数を返す。questionIndexは同じ鳴動の中での問題番号（0始まり）。
+ * 1問目は5つで、問題が進むたびに1つずつ伸ばし、セルの数（9）で止める。
  */
-private fun generateSequenceRecall(random: Random): GameQuestion.SequenceRecall {
-    val sequence = (1..9).toList().shuffled(random).take(SEQUENCE_RECALL_COUNT)
+fun sequenceRecallLength(questionIndex: Int): Int =
+    (SEQUENCE_RECALL_BASE_LENGTH + questionIndex.coerceAtLeast(0)).coerceAtMost(SEQUENCE_RECALL_MAX_LENGTH)
+
+/**
+ * 1〜9から重複なしでlength個選んだ並びを記憶・再現させるゲームの問題を生成する。
+ * 選んだ数列を保持し、順序通りにカンマ区切りで結合した文字列を正解として返す。
+ */
+private fun generateSequenceRecall(random: Random, length: Int): GameQuestion.SequenceRecall {
+    val sequence = (1..SEQUENCE_RECALL_MAX_LENGTH).toList().shuffled(random).take(length)
     return GameQuestion.SequenceRecall(sequence, sequence.joinToString(","))
 }
 
@@ -255,10 +301,19 @@ private fun generateWalk(): GameQuestion.Walk = GameQuestion.Walk(WALK_REQUIRED_
  * allowedTypesの中からランダムに1つ選び、1問生成する。
  * 設定で有効にした種類や端末のセンサー有無に合わせて出題可能な種類から1問を取り出すために用いる。
  * 乱数はテストで再現できるようRandomを引数で受け取る。
+ *
+ * @param previousType 直前に出した問題の種類。毎回ちがう種類が出るよう、これは候補から外す（docs/SPEC.md「なぜ種類を増やすのか」）。
+ *   ただし出題できる種類が1つだけのときは、同じ種類を続けて出す。
+ * @param questionIndex 同じ鳴動の中での問題番号（0始まり）。光った順を再現の長さを決める。
  */
-fun generateGameQuestion(random: Random, allowedTypes: Set<GameType>): GameQuestion {
+fun generateGameQuestion(
+    random: Random,
+    allowedTypes: Set<GameType>,
+    previousType: GameType? = null,
+    questionIndex: Int = 0,
+): GameQuestion {
     require(allowedTypes.isNotEmpty()) { "allowedTypesが空のため出題できる種類がありません" }
-    val candidates = allowedTypes.toList()
+    val candidates = (allowedTypes - setOfNotNull(previousType)).ifEmpty { allowedTypes }.toList()
     return when (candidates[random.nextInt(candidates.size)]) {
         GameType.ARITHMETIC -> generateArithmetic(random)
         GameType.SEQUENTIAL_TAP -> generateSequentialTap(random)
@@ -267,7 +322,7 @@ fun generateGameQuestion(random: Random, allowedTypes: Set<GameType>): GameQuest
         GameType.COUNT_SHAPES -> generateCountShapes(random)
         GameType.COLOR_WORD -> generateColorWord(random)
         GameType.MIRROR_TEXT -> GameQuestion.MirrorText(randomAlphanumeric(random))
-        GameType.SEQUENCE_RECALL -> generateSequenceRecall(random)
+        GameType.SEQUENCE_RECALL -> generateSequenceRecall(random, sequenceRecallLength(questionIndex))
         GameType.MEMORY_PAIRS -> generateMemoryPairs(random)
         GameType.WALK -> generateWalk()
     }

@@ -1,7 +1,5 @@
 package com.marutyan.termalarm.ui.skipgame
 
-import android.content.Context
-import android.media.AudioManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,7 +40,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,10 +50,10 @@ import androidx.compose.ui.unit.sp
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.alarm.OccurrenceScaleBar
 import com.marutyan.termalarm.alarm.VolumeIndicator
+import com.marutyan.termalarm.alarm.rememberAlarmVolumeLevel
 import com.marutyan.termalarm.domain.GameQuestion
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.ibmPlexMonoFontFamily
-import kotlin.math.roundToInt
 
 /**
  * 解除チャレンジ（ミニゲーム）画面のメインComposable。
@@ -70,7 +67,6 @@ fun SkipGameScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState = viewModel.uiState
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val wrongAnswerMessage = stringResource(R.string.skip_game_wrong_answer)
 
@@ -89,13 +85,8 @@ fun SkipGameScreen(
         }
     }
 
-    // 音量レベル (0..5) を取得
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
-    val currentVolume = remember(audioManager) { audioManager?.getStreamVolume(AudioManager.STREAM_ALARM) ?: 3 }
-    val maxVolume = remember(audioManager) { audioManager?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 5 }
-    val volumeLevel = remember(currentVolume, maxVolume) {
-        if (maxVolume > 0) ((currentVolume.toFloat() / maxVolume) * 5).roundToInt().coerceIn(1, 5) else 3
-    }
+    // 音量の目盛の段階(1..5)。鳴動画面と同じ求め方にそろえる
+    val volumeLevel = rememberAlarmVolumeLevel()
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.marutyan.termalarm.R
+import com.marutyan.termalarm.domain.ArithmeticOperator
 import com.marutyan.termalarm.domain.GameQuestion
 import com.marutyan.termalarm.domain.ShapeKind
 import com.marutyan.termalarm.ui.theme.customColors
@@ -185,7 +186,7 @@ internal fun NumericKeypad(
 
 /**
  * 計算ゲーム（GameQuestion.Arithmetic）の出題と入力を行うComposable。
- * 2桁の足し算・引き算を大きく提示し、テンキーで答えを入力させるために用いる。
+ * 四則演算の式を大きく提示し、テンキーで答えを入力させるために用いる。
  */
 @Composable
 internal fun ArithmeticGameContent(
@@ -194,7 +195,7 @@ internal fun ArithmeticGameContent(
     modifier: Modifier = Modifier,
 ) {
     var answer by rememberSaveable(question) { mutableStateOf("") }
-    val operatorSymbol = if (question.isAddition) "+" else "\u2013"
+    val operatorSymbol = arithmeticSymbol(question.operator)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -454,6 +455,16 @@ private fun TextEntryGameContent(
 
 // 図形を数えるゲームで、1行に並べる図形の数
 private const val COUNT_SHAPES_COLUMNS = 4
+
+/**
+ * 演算の種類を、式に出す記号へ変える。引き算は数字の幅に合うダッシュ（–）を使う。
+ */
+private fun arithmeticSymbol(operator: ArithmeticOperator): String = when (operator) {
+    ArithmeticOperator.PLUS -> "+"
+    ArithmeticOperator.MINUS -> "\u2013" // –
+    ArithmeticOperator.TIMES -> "\u00D7" // ×
+    ArithmeticOperator.DIVIDE -> "\u00F7" // ÷
+}
 
 /**
  * ShapeKindに対応するUnicode記号文字列を返すヘルパー関数。
