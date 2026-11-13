@@ -88,9 +88,14 @@ class RingingActivity : ComponentActivity() {
     // 画面に出している回。鳴動中に次の回や別のタームが鳴り始めたら、その回へ差し替える
     private var occurrence by mutableStateOf<RingingOccurrence?>(null)
 
+    // タームの表示に入るたびに払い出す番号の最後の値。ミッションのViewModelの鍵に含める。
+    // 別のタームを挟んで同じタームへ戻ったとき、前に正解したViewModelを使い回して解かずに止められないようにする。
+    // 回転をまたいでも払い出した番号と重ならないよう、保存して引き継ぐ
+    private var lastEntrySeed = 0
+
     /**
-     * 通知の操作ボタンや自動消音で鳴動が止まったときに、この画面を閉じるための受け口。
-     * 画面上のボタンで止めた場合は自分でfinish()するため、この経路は画面の外で止まったときだけに使う。
+     * 鳴動が止まったときに、この画面を閉じるための受け口。currentRingingの見張りと同じ規則で閉じる。
+     * 見張りは画面が止まっている間は動かないため、裏にある間に止まった場合もこの合図で閉じる。
      * 合図が届くまでに次の回が鳴り始めていれば、その回を出し続けるため閉じない。
      */
     private val ringingFinishedReceiver = object : BroadcastReceiver() {
@@ -101,6 +106,7 @@ class RingingActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lastEntrySeed = savedInstanceState?.getInt(STATE_LAST_ENTRY_SEED) ?: 0
 
         ContextCompat.registerReceiver(
             this,
@@ -144,6 +150,7 @@ class RingingActivity : ComponentActivity() {
                         key(current.alarmId) {
                             RingingScreen(
                                 occurrence = current,
+                                nextEntrySeed = { ++lastEntrySeed },
                                 onFinish = { finish() },
                             )
                         }
@@ -153,11 +160,18 @@ class RingingActivity : ComponentActivity() {
         }
     }
 
-    // 鳴動画面を出している間に通知から開き直されたときは、新しいIntentの回へ差し替える
+    // 鳴動画面を出している間に通知から開き直されたときは、いま鳴っている回へ差し替える。
+    // Intentの回は届くまでに古くなっていることがあり、それを出すと止める要求が照合で断られ続けるため使わない
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        RingingService.occurrenceFrom(intent)?.let { occurrence = it }
+        val ringing = RingingService.currentRinging.value?.occurrence
+        if (ringing == null) finish() else occurrence = ringing
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_LAST_ENTRY_SEED, lastEntrySeed)
     }
 
     override fun onDestroy() {
@@ -184,6 +198,9 @@ class RingingActivity : ComponentActivity() {
     }
 
     companion object {
+        // 払い出した番号の最後の値を、回転をまたいで引き継ぐための保存の鍵
+        private const val STATE_LAST_ENTRY_SEED = "lastEntrySeed"
+
         /**
          * occurrenceの鳴動画面を開くIntentを組み立てる。
          * 全画面通知と、通知が出せない端末でアプリの入口から開き直すときの両方で使う。
@@ -228,10 +245,13 @@ class RingingActivity : ComponentActivity() {
 @Composable
 private fun RingingScreen(
     occurrence: RingingOccurrence,
+    nextEntrySeed: () -> Int,
     onFinish: () -> Unit,
 ) {
     val context = LocalContext.current
     val alarmId = occurrence.alarmId
+    // このタームの表示に入ったときの番号。別のタームから戻ると新しい番号になり、回転では保たれる
+    val entrySeed = rememberSaveable { nextEntrySeed() }
     var schedule by remember { mutableStateOf<AlarmSchedule?>(null) }
     // 読み込みが終わったか。nullのまま終わった(消された、読めなかった)ときと、まだ読んでいるときを分ける
     var scheduleLoaded by remember { mutableStateOf(false) }
@@ -280,6 +300,7 @@ private fun RingingScreen(
         // タームが無くても出題できる。ViewModelはタームを読めないとき既定の1問を出す
         RingingScreenMode.CHALLENGE_ONLY -> RingingChallenge(
             alarmId = alarmId,
+            entrySeed = entrySeed,
             attempt = challengeAttempt,
             occurrenceIndex = 0,
             occurrenceAt = occurrenceAt,
@@ -302,6 +323,7 @@ private fun RingingScreen(
             if (showGame) {
                 RingingChallenge(
                     alarmId = alarmId,
+                    entrySeed = entrySeed,
                     attempt = challengeAttempt,
                     occurrenceIndex = currentOccurrenceIndex,
                     occurrenceAt = occurrenceAt,
@@ -338,11 +360,13 @@ private fun RingingScreen(
  * ViewModelはタームごとに1つにする。同じタームの次の回が鳴り始めても、解いている途中の問題を作り直さないため。
  * そのとき上の「何回目か」と時刻を新しい回へ差し替え、問題数を新しい回の数まで引き上げる。
  *
+ * @param entrySeed このタームの表示に入ったときの番号。別のタームを挟んで戻ったとき、前のViewModelを使い回さないため鍵へ含める
  * @param attempt 出し直した回数。正解した回が止まらずに次の回へ替わったとき、新しいミッションにするため鍵へ含める
  */
 @Composable
 private fun RingingChallenge(
     alarmId: Long,
+    entrySeed: Int,
     attempt: Int,
     occurrenceIndex: Int,
     occurrenceAt: ZonedDateTime,
@@ -352,7 +376,7 @@ private fun RingingChallenge(
     val repository = remember { Repositories.alarm(context) }
     val hasShake = remember { hasShakeSensor(context) }
     val gameViewModel: SkipGameViewModel = viewModel(
-        key = "skipgame-$alarmId-$attempt",
+        key = "skipgame-$alarmId-$entrySeed-$attempt",
         factory = SkipGameViewModelFactory(
             repository = repository,
             context = context,
