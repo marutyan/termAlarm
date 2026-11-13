@@ -16,7 +16,8 @@ import com.marutyan.termalarm.notification.runAsync
  *
  * ロック解除前に届くLOCKED_BOOT_COMPLETEDも受ける。データベースは端末保護ストレージにあるため解除前でも読め、
  * 解除を待たずに鳴らせる。解除後にBOOT_COMPLETEDも届き、もう一度張り直す。2回目は1回目からの壁時計の差分で
- * 測るので、その間に時計が直されなければ結果は変わらない。
+ * 測るので、その間に時計が直されなければ結果は変わらない。起動直後の時計がずれていてネットワーク時刻で
+ * 直された場合は、2回目の差分にその補正が入り、1回目で生じたずれが打ち消される。
  * アラームの受け口(alarm/AlarmRescheduleReceiver)とは別の受け口にして、タイマーの手順をこのパッケージに閉じる。
  */
 class TimerRescheduleReceiver : BroadcastReceiver() {
