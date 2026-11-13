@@ -143,6 +143,7 @@ internal fun ListEditHost(repository: AlarmRepository) {
                 schedule = targetSchedule,
                 now = java.time.ZonedDateTime.now(),
                 onDismiss = { termEndAlarmId = null },
+                scheduleStore = scheduleStore,
             )
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.marutyan.termalarm.alarm.AlarmSchedulerStore
+import com.marutyan.termalarm.alarm.ScheduleStore
 import com.marutyan.termalarm.alarm.RingingActivity
 import com.marutyan.termalarm.alarm.RingingService
 import com.marutyan.termalarm.alarm.termEndSessionTime
@@ -60,10 +61,12 @@ fun TermEndDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     onStartChallenge: (Long) -> Unit = {},
+    scheduleStore: ScheduleStore? = null,
 ) {
     val context = LocalContext.current.applicationContext
-    // 終了の保存と予約の入れ直しを対にして行う窓口。他の画面と同じ経路を通す
-    val scheduleStore = remember(context) { AlarmSchedulerStore(context) }
+    // 終了の保存と予約の入れ直しを対にして行う窓口。他の画面と同じ経路を通す。
+    // テストでは本体のDBと予約を触らないよう、差し替えた窓口を渡す
+    val store = remember(context, scheduleStore) { scheduleStore ?: AlarmSchedulerStore(context) }
     val coroutineScope = rememberCoroutineScope()
     // やめたとき。このタームが鳴っていれば鳴動は続くので、止める手段のある鳴動画面へ戻す
     val cancel = {
@@ -206,7 +209,7 @@ fun TermEndDialog(
                                                     RingingService.currentRinging.value?.occurrence,
                                                     now,
                                                 )
-                                                scheduleStore.endSession(schedule.id, endAt)
+                                                store.endSession(schedule.id, endAt)
                                                 // 問題を出さないタームなので、解かずに止めた扱い(TAP)で鳴動を止める。
                                                 // 終了を保存してから止めるのは、止めたときの予約の入れ直しに終了を反映させるため
                                                 RingingService.stopTermIfRinging(context, schedule.id, StopMethod.TAP)

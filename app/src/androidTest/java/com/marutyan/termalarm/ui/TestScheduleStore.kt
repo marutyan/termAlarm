@@ -19,12 +19,7 @@ class TestScheduleStore(private val repository: AlarmRepository) : ScheduleStore
         repository.add(withOneShotStartRule(null, schedule, ZonedDateTime.now()))
 
     override suspend fun setEnabled(id: Long, enabled: Boolean) {
-        val before = repository.getById(id)
-        if (enabled && before != null) {
-            repository.update(withOneShotStartRule(before, before.copy(enabled = true), ZonedDateTime.now()))
-        } else {
-            repository.setEnabled(id, enabled)
-        }
+        if (enabled) repository.turnOn(id, ZonedDateTime.now()) else repository.setEnabled(id, false)
     }
 
     override suspend fun update(schedule: AlarmSchedule) {
