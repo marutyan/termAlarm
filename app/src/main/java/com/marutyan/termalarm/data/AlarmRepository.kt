@@ -21,11 +21,15 @@ class AlarmRepository(private val dao: AlarmDao) {
     // 新規追加。渡されたscheduleのidは無視され、自動採番された新しいidが返る
     suspend fun add(schedule: AlarmSchedule): Long = dao.insert(schedule.toEntity())
 
-    suspend fun update(schedule: AlarmSchedule) = dao.update(schedule.toEntity())
+    // タームの設定を保存する。二度寝チェックの予約時刻(pendingWakeCheckAt)は渡された値を使わず、保存済みの値を残す
+    suspend fun update(schedule: AlarmSchedule) = dao.updateKeepingPendingWakeCheck(schedule.toEntity())
 
     suspend fun delete(schedule: AlarmSchedule) = dao.delete(schedule.toEntity())
 
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
+
+    // 予約中の二度寝チェックの時刻（epoch milli）を保存する。予約を取り消した、または鳴った後はnullを渡す
+    suspend fun setPendingWakeCheck(id: Long, atMillis: Long?) = dao.setPendingWakeCheck(id, atMillis)
 
     /**
      * 「タームを終了」を保存する。atが属するセッションの残りの鳴動をすべて対象外にし、

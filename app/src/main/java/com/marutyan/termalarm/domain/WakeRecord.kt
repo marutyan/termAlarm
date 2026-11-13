@@ -28,6 +28,7 @@ data class RingRecord(
     val stoppedAt: ZonedDateTime?, // 実際に止めた時刻。放置して自動消音されたなら null
     val stopMethod: StopMethod, // 止め方
     val occurrenceIndex: Int, // そのセッションの何回目か。0始まり
+    val isWakeCheck: Boolean = false, // 二度寝チェックの鳴動か。ターム内の通常の回ならfalse
 )
 
 /**

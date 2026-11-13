@@ -1,5 +1,6 @@
 package com.marutyan.termalarm.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.marutyan.termalarm.domain.StopMethod
@@ -17,6 +18,8 @@ data class RingRecordEntity(
     val stoppedAt: Long?,       // 実際に止めた時刻（epoch milli）。放置ならnull
     val stopMethod: String,     // StopMethodのenum名。読み出しはstopMethodFromStoredを通す
     val occurrenceIndex: Int,   // そのセッションの何回目か。0始まり
+    // 二度寝チェックの鳴動か。version 3で足した列で、それ以前の行は0（通常の鳴動）になる
+    @ColumnInfo(defaultValue = "0") val isWakeCheck: Boolean = false,
 )
 
 /**

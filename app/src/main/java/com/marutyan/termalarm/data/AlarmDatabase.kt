@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *
  * ファイル名を alarm_schedule.db から termalarm.db へ変えた時点で version 1 から数え直しており、
  * 開発端末に残った古いファイルとはversionの不整合が起きない。
- * それ以降はスキーマを変えるたびに、既存データを引き継ぐマイグレーションを1つずつ足している（今は[MIGRATION_1_2]）。
+ * それ以降はスキーマを変えるたびに、既存データを引き継ぐマイグレーションを1つずつ足している（今は[MIGRATION_1_2]と[MIGRATION_2_3]）。
  * fallbackToDestructiveMigration は、マイグレーションを書き忘れた際に利用者のデータを黙って消してしまうため使わない。
  *
  * exportSchema = true にして app/schemas/ のJSONをコミットしている。次にスキーマを変えるときは、
@@ -31,7 +31,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AppSettingsEntity::class,
         RingRecordEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -59,7 +59,7 @@ abstract class AlarmDatabase : RoomDatabase() {
                     storageContext(context),
                     AlarmDatabase::class.java,
                     DATABASE_NAME,
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
 
         /**
@@ -72,6 +72,24 @@ abstract class AlarmDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE app_settings ADD COLUMN timerSoundUri TEXT")
+            }
+        }
+
+        /**
+         * 二度寝チェックとタイマーの延長に使う列を3つ足す移行。
+         *
+         * - ring_record.isWakeCheck: 二度寝チェックの鳴動を通常の回と分けて記録するため。既存の行は0（通常の回）になる。
+         * - alarm_schedule.pendingWakeCheckAt: 予約中の二度寝チェックの時刻。再起動の後も予約を入れ直せるよう保存する。既存の行はNULL（予約なし）。
+         * - timer_state.originalTotalMillis: 延長する前の元の設定時間。既存の行は延長の有無が分からないため、今の設定時間をそのまま写す。
+         *
+         * SQLiteは既存の表へNOT NULLの列を足すときに既定値を求めるため、DEFAULT 0で足してから値を写す。
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE ring_record ADD COLUMN isWakeCheck INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE alarm_schedule ADD COLUMN pendingWakeCheckAt INTEGER")
+                db.execSQL("ALTER TABLE timer_state ADD COLUMN originalTotalMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE timer_state SET originalTotalMillis = totalMillis")
             }
         }
 
