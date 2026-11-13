@@ -20,5 +20,11 @@ data class AlarmSchedule(
     val challenge: ChallengeLevel = ChallengeLevel.EASY, // 解除チャレンジの強さ
     val wakeCheck: Boolean = false, // ターム終了後に二度寝チェックを行うか。既定false
     val skippedSessionStart: LocalDate? = null, // 「タームを終了」で終了させたセッションの開始日
-)
+) {
+    /**
+     * 開始と終了が同じ時刻の「通常アラーム」（1回だけ鳴る）か。
+     * タームと通常アラームは同じ表に入っており、この1つの規則で見分けるため、判定をここへまとめる。
+     */
+    val isSingleAlarm: Boolean get() = startMinutes == endMinutes
+}
 

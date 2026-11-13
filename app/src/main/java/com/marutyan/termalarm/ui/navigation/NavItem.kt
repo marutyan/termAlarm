@@ -7,7 +7,7 @@ import androidx.compose.ui.unit.dp
 import com.marutyan.termalarm.R
 
 /**
- * ナビゲーションに配置される各画面項目の定義。
+ * 下の帯に並ぶ主要5画面の定義。並び順がそのまま帯の並び順になる。
  * ルートパス、表示用アイコン、描画サイズ、アクセシビリティラベルを一元管理するために用いる。
  */
 enum class NavItem(
@@ -54,13 +54,5 @@ enum class NavItem(
         icon = StopwatchNavIcon,
         iconSize = 23.dp,
         labelRes = R.string.nav_stopwatch,
-    ),
-
-    /** 設定画面。 */
-    SETTINGS(
-        route = "settings",
-        icon = SettingsGearIcon,
-        iconSize = 23.dp,
-        labelRes = R.string.nav_settings,
     ),
 }

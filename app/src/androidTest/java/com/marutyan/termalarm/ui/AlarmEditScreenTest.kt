@@ -3,6 +3,10 @@ package com.marutyan.termalarm.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.marutyan.termalarm.R
+import com.marutyan.termalarm.alarm.AlarmSchedulerStore
 import com.marutyan.termalarm.data.AlarmDatabase
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.ui.alarmedit.AlarmEditScreen
@@ -25,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -58,12 +64,15 @@ class AlarmEditScreenTest {
 
     private fun string(resId: Int) = composeTestRule.activity.getString(resId)
 
+    // 新規作成の編集ViewModel。予約は本物の窓口を通す
+    private fun newEditViewModel() = AlarmEditViewModel(repository, AlarmSchedulerStore(testAppContext()), null)
+
     // 間隔設定シートを開き、間隔チップを変えると「全N回」のプレビューが追従することを保証する
     @Test
     fun 間隔を変えると回数プレビューが追従する() {
         composeTestRule.setContent {
             AlarmEditScreen(
-                viewModel = remember { AlarmEditViewModel(repository, testAppContext(), null) },
+                viewModel = remember { newEditViewModel() },
                 onClose = {},
             )
         }
@@ -76,29 +85,29 @@ class AlarmEditScreenTest {
         composeTestRule.onNodeWithText("全13回").assertExists()
     }
 
-    // 不正な間隔(0分や150分)は1〜120分の安全な範囲に丸められ、保存されることを保証する
+    // 範囲外の間隔(0分や150分)は1〜120分の範囲に丸められ、その値で保存されることを保証する
     @Test
-    fun 不正な間隔は選べず保存されない() {
+    fun 範囲外の間隔は1から120分に丸めて保存される() {
         lateinit var viewModel: AlarmEditViewModel
         composeTestRule.setContent {
-            val created = remember { AlarmEditViewModel(repository, testAppContext(), null) }
+            val created = remember { newEditViewModel() }
             viewModel = created
             AlarmEditScreen(viewModel = created, onClose = {})
         }
 
         // 範囲外の値(0分)を指定しようとしても最小値1分に丸められる
         composeTestRule.runOnIdle {
-            viewModel.setCustomInterval(0)
+            viewModel.setInterval(isVariable = false, startInterval = 0, endInterval = 0)
         }
         assertEquals(1, viewModel.uiState.startIntervalMinutes)
 
         // 範囲外の値(150分)を指定しようとしても最大値120分に丸められる
         composeTestRule.runOnIdle {
-            viewModel.setCustomInterval(150)
+            viewModel.setInterval(isVariable = false, startInterval = 150, endInterval = 150)
         }
         assertEquals(120, viewModel.uiState.startIntervalMinutes)
 
-        // 保存すると120分として保存される
+        // 7:00〜9:00を120分間隔にすると7:00と9:00の2回鳴るので、保存できる
         composeTestRule.onNodeWithText(string(R.string.save)).performClick()
         composeTestRule.waitUntil(5_000) { viewModel.uiState.isSaved }
 
@@ -108,12 +117,69 @@ class AlarmEditScreenTest {
         assertEquals(120, savedSchedule.startIntervalMinutes)
     }
 
+    // 保存できない入力では、保存ボタンの近くに理由が出て、シートが閉じないことを保証する
+    @Test
+    fun 開始と終了が同じタームは理由を出して保存しない() {
+        lateinit var viewModel: AlarmEditViewModel
+        var closed = false
+        composeTestRule.setContent {
+            val created = remember { newEditViewModel() }
+            viewModel = created
+            AlarmEditScreen(viewModel = created, onClose = { closed = true })
+        }
+        composeTestRule.runOnIdle { viewModel.setEndMinutes(7 * 60) }
+
+        composeTestRule.onNodeWithText("開始と終了を別の時刻にしてください").assertExists()
+        composeTestRule.onNodeWithText(string(R.string.save)).performClick()
+        composeTestRule.runOnIdle {
+            assertFalse(viewModel.uiState.isSaved)
+            assertFalse(closed)
+        }
+    }
+
+    // 1回しか鳴らない間隔では、間隔の画面の「決定」が押せず、理由が出ることを保証する
+    @Test
+    fun 一回しか鳴らない間隔では決定を押せない() {
+        lateinit var viewModel: AlarmEditViewModel
+        composeTestRule.setContent {
+            val created = remember { newEditViewModel() }
+            viewModel = created
+            AlarmEditScreen(viewModel = created, onClose = {})
+        }
+        // 7:00〜7:10に15分間隔なら7:00の1回だけになる
+        composeTestRule.runOnIdle { viewModel.setEndMinutes(7 * 60 + 10) }
+        composeTestRule.onNodeWithText(string(R.string.term_edit_interval_label)).performClick()
+        composeTestRule.onNodeWithText("15").performClick()
+
+        composeTestRule.onNodeWithText("この間隔では1回しか鳴りません").assertExists()
+        composeTestRule.onNodeWithText(string(R.string.decide)).assertIsNotEnabled()
+    }
+
+    // 「他」では1〜120分の範囲外を受け付けず、別の値へ置き換えないことを保証する
+    @Test
+    fun 他の間隔は範囲外だとOKを押せない() {
+        composeTestRule.setContent {
+            AlarmEditScreen(viewModel = remember { newEditViewModel() }, onClose = {})
+        }
+        composeTestRule.onNodeWithText(string(R.string.term_edit_interval_label)).performClick()
+        composeTestRule.onNodeWithText(string(R.string.term_edit_interval_other)).performClick()
+
+        val field = composeTestRule.onNode(hasSetTextAction())
+        listOf("", "0", "500").forEach { input ->
+            field.performTextReplacement(input)
+            composeTestRule.onNodeWithText(string(R.string.ok)).assertIsNotEnabled()
+            composeTestRule.onNodeWithText("1〜120分で入力してください").assertExists()
+        }
+        field.performTextReplacement("30")
+        composeTestRule.onNodeWithText(string(R.string.ok)).assertIsEnabled()
+    }
+
     // ラベルを設定して保存するとリポジトリへ反映されることを保証する
     @Test
     fun ラベルを設定して保存すると復元される() {
         lateinit var newViewModel: AlarmEditViewModel
         composeTestRule.setContent {
-            newViewModel = remember { AlarmEditViewModel(repository, testAppContext(), null) }
+            newViewModel = remember { newEditViewModel() }
             AlarmEditScreen(viewModel = newViewModel, onClose = {})
         }
         newViewModel.setLabel("朝のアラーム")
@@ -129,7 +195,7 @@ class AlarmEditScreenTest {
     fun ターム編集の曜日の当たり判定が44dp以上である() {
         composeTestRule.setContent {
             AlarmEditScreen(
-                viewModel = remember { AlarmEditViewModel(repository, testAppContext(), null) },
+                viewModel = remember { newEditViewModel() },
                 onClose = {},
             )
         }
@@ -152,7 +218,7 @@ class AlarmEditScreenTest {
     fun ターム編集のシートが画面の6割前後である() {
         composeTestRule.setContent {
             AlarmEditScreen(
-                viewModel = remember { AlarmEditViewModel(repository, testAppContext(), null) },
+                viewModel = remember { newEditViewModel() },
                 onClose = {},
             )
         }

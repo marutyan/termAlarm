@@ -16,6 +16,8 @@ import com.marutyan.termalarm.ui.alarms.AlarmsViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
@@ -128,12 +130,17 @@ class AlarmsScreenTest {
 
         composeTestRule.waitUntilAtLeastOneExists(hasText("昼寝"), 5_000)
         val desc = context().getString(R.string.alarms_switch_description, "12:30")
-        composeTestRule.onNode(androidx.compose.ui.test.hasContentDescription(desc)).performClick()
+        val switchNode = composeTestRule.onNode(androidx.compose.ui.test.hasContentDescription(desc))
+        // TalkBackがオンとオフを読み上げられるよう、スイッチが状態を持っている
+        switchNode.assertIsOn()
+        switchNode.performClick()
 
         val updated = runBlocking {
             repository.observeAll().first { list -> list.any { it.id == id && !it.enabled } }
         }
         assertFalse(updated.first { it.id == id }.enabled)
+        // 一覧への反映は保存の後から届くため、オフの表示になるまで待つ
+        composeTestRule.waitUntil(5_000) { runCatching { switchNode.assertIsOff() }.isSuccess }
     }
 
     private fun context() = composeTestRule.activity

@@ -2,25 +2,16 @@ package com.marutyan.termalarm.ui.alarmedit
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -33,7 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ripple
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -43,48 +34,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.marutyan.termalarm.domain.AppSettings
-import com.marutyan.termalarm.data.Repositories
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.alarm.NotificationPermission
-import com.marutyan.termalarm.domain.ChallengeLevel
-import com.marutyan.termalarm.domain.ChallengeTiming
+import com.marutyan.termalarm.data.Repositories
+import com.marutyan.termalarm.domain.AppSettings
+import com.marutyan.termalarm.ui.common.TermAlarmSwitch
+import com.marutyan.termalarm.ui.common.clockTimePattern
 import com.marutyan.termalarm.ui.common.formatClockMinutes
 import com.marutyan.termalarm.ui.permission.isNotificationPermissionRequested
 import com.marutyan.termalarm.ui.permission.setNotificationPermissionRequested
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.ibmPlexMonoFontFamily
-import java.time.DayOfWeek
-
-// 月曜から日曜の順序リスト
-private val DAYS_OF_WEEK_ORDER = listOf(
-    DayOfWeek.MONDAY,
-    DayOfWeek.TUESDAY,
-    DayOfWeek.WEDNESDAY,
-    DayOfWeek.THURSDAY,
-    DayOfWeek.FRIDAY,
-    DayOfWeek.SATURDAY,
-    DayOfWeek.SUNDAY,
-)
 
 /**
  * ターム編集画面の最上位Composable。design/TermEdit.dc.htmlを再現する。
  * 下から持ち上がるModalBottomSheet形式で構成し、時刻範囲、曜日、設定行、二度寝チェック、保存・削除ボタンを提供する。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmEditScreen(
     viewModel: AlarmEditViewModel,
@@ -120,7 +94,7 @@ fun AlarmEditScreen(
         }
     }
 
-    // 保存または削除が完了したら閉じる
+    // 保存または削除が完了したら閉じる。開いたタームが既に消えていた場合も閉じる
     LaunchedEffect(uiState.isSaved, uiState.isDeleted) {
         if (uiState.isSaved || uiState.isDeleted) onClose()
     }
@@ -133,9 +107,13 @@ fun AlarmEditScreen(
     var showChallengePicker by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
 
+    // 半分の高さで止まると保存ボタンが画面の外に隠れることがあるため、最初から全体を出す
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     ModalBottomSheet(
         onDismissRequest = onClose,
         modifier = modifier,
+        sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = { BottomSheetDefaults.DragHandle() },
@@ -143,6 +121,12 @@ fun AlarmEditScreen(
         val screenHeight = LocalConfiguration.current.screenHeightDp.dp
         // ターム編集シートの高さを画面の6割前後に設定する（デザイン TermEdit.dc.html に合わせる）
         val sheetMinHeight = screenHeight * 0.60f
+
+        if (uiState.isLoading) {
+            // 読み込みが終わるまでは中身を出さない。既定値の7:00–9:00が一瞬見えてしまうため
+            Box(modifier = Modifier.fillMaxWidth().heightIn(min = sheetMinHeight))
+            return@ModalBottomSheet
+        }
 
         Box(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -159,151 +143,45 @@ fun AlarmEditScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val timePattern = remember { com.marutyan.termalarm.ui.common.clockTimePattern(false) }
+                    val timePattern = remember { clockTimePattern(false) }
                     if (uiState.isSingleAlarm) {
                         // 通常アラーム: 時刻を1つだけ選ばせる（開始と終了へ同じ時刻を入れる）
-                        Text(
+                        EditTimeText(
                             text = formatClockMinutes(uiState.startMinutes, timePattern),
-                            style = TextStyle(
-                                fontFamily = ibmPlexMonoFontFamily(200),
-                                fontSize = 40.sp,
-                                lineHeight = 40.sp,
-                                letterSpacing = (-0.04).em,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = { showSinglePicker = true },
-                                )
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            onClick = { showSinglePicker = true },
                         )
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
-                            // 開始時刻（押すと選べる）
-                            Text(
+                            EditTimeText(
                                 text = formatClockMinutes(uiState.startMinutes, timePattern),
-                                style = TextStyle(
-                                    fontFamily = ibmPlexMonoFontFamily(200),
-                                    fontSize = 40.sp,
-                                    lineHeight = 40.sp,
-                                    letterSpacing = (-0.04).em,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(),
-                                        onClick = { showStartPicker = true },
-                                    )
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                onClick = { showStartPicker = true },
                             )
                             Text(
-                                text = "\u2013",
+                                text = "–",
                                 fontSize = 20.sp,
                                 color = MaterialTheme.customColors.subtleText,
                             )
-                            // 終了時刻（押すと選べる）
-                            Text(
+                            EditTimeText(
                                 text = formatClockMinutes(uiState.endMinutes, timePattern),
-                                style = TextStyle(
-                                    fontFamily = ibmPlexMonoFontFamily(200),
-                                    fontSize = 40.sp,
-                                    lineHeight = 40.sp,
-                                    letterSpacing = (-0.04).em,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(),
-                                        onClick = { showEndPicker = true },
-                                    )
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                onClick = { showEndPicker = true },
                             )
                         }
                     }
 
                     // タームの有効・無効スイッチ
-                    TermEditSwitch(
+                    TermAlarmSwitch(
                         checked = uiState.enabled,
                         onCheckedChange = viewModel::setEnabled,
+                        offTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                        animated = true,
                     )
                 }
 
                 // 2. 曜日（直径44dpの丸7つ、月から日の順で均等配置。当たり判定44dp以上を確保）
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val availableWidth = maxWidth
-                    val idealCircleSize = 44.dp
-                    // 7つの丸が44dpで収まるか判定（44dp * 7 = 308dp）
-                    val circleVisualSize = if (availableWidth >= idealCircleSize * 7) {
-                        idealCircleSize
-                    } else {
-                        (availableWidth / 7).coerceAtLeast(28.dp)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        DAYS_OF_WEEK_ORDER.forEach { day ->
-                            val isSelected = day in uiState.repeatDays
-                            val dayLabel = when (day) {
-                                DayOfWeek.MONDAY -> stringResource(R.string.day_monday_short)
-                                DayOfWeek.TUESDAY -> stringResource(R.string.day_tuesday_short)
-                                DayOfWeek.WEDNESDAY -> stringResource(R.string.day_wednesday_short)
-                                DayOfWeek.THURSDAY -> stringResource(R.string.day_thursday_short)
-                                DayOfWeek.FRIDAY -> stringResource(R.string.day_friday_short)
-                                DayOfWeek.SATURDAY -> stringResource(R.string.day_saturday_short)
-                                DayOfWeek.SUNDAY -> stringResource(R.string.day_sunday_short)
-                            }
-                            // 外側は最低44dp×44dpのタップ当たり判定を保証
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(bounded = false, radius = 22.dp),
-                                        role = Role.Checkbox,
-                                        onClick = { viewModel.toggleDay(day) },
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(circleVisualSize)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                            shape = CircleShape,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = dayLabel,
-                                        fontSize = 14.sp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                EditDayRow(repeatDays = uiState.repeatDays, onToggleDay = viewModel::toggleDay)
 
                 // 3. カード1枚にまとめた3行（ラベル、間隔、問題。各行58dp）
                 Card(
@@ -314,176 +192,32 @@ fun AlarmEditScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column {
-                        // 行1: ラベル
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 58.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = { showLabelDialog = true },
-                                )
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Icon(
-                                imageVector = TermTagIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.customColors.subtleText,
-                            )
-                            Text(
-                                text = stringResource(R.string.label_title),
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (uiState.label.isNotBlank()) {
-                                Text(
-                                    text = uiState.label,
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.customColors.subtleText,
-                                )
-                            }
-                            Icon(
-                                imageVector = TermChevronRightIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp),
-                                tint = MaterialTheme.customColors.subtleText,
-                            )
-                        }
-
-                        // 区切り線
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(MaterialTheme.colorScheme.surface),
+                        EditSettingRow(
+                            icon = TermTagIcon,
+                            title = stringResource(R.string.label_title),
+                            value = uiState.label,
+                            onClick = { showLabelDialog = true },
                         )
+                        EditSettingDivider()
 
-                        // 行2: 間隔（通常アラーム時は表示しない）
+                        // 間隔（通常アラーム時は表示しない）
                         if (!uiState.isSingleAlarm) {
-                            val intervalSummary = if (uiState.isVariableInterval) {
-                                stringResource(
-                                    R.string.term_edit_interval_accelerate_summary,
-                                    uiState.startIntervalMinutes,
-                                    uiState.endIntervalMinutes,
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.term_edit_interval_constant_summary,
-                                    uiState.startIntervalMinutes,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 58.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(),
-                                        onClick = { showIntervalSheet = true },
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                Icon(
-                                    imageVector = TermIntervalBarsIcon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.customColors.subtleText,
-                                )
-                                Text(
-                                    text = stringResource(R.string.term_edit_interval_label),
-                                    fontSize = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = intervalSummary,
-                                    fontSize = 14.sp,
-                                    fontFamily = ibmPlexMonoFontFamily(400),
-                                    color = MaterialTheme.customColors.subtleText,
-                                )
-                                Icon(
-                                    imageVector = TermChevronRightIcon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp),
-                                    tint = MaterialTheme.customColors.subtleText,
-                                )
-                            }
-
-                            // 区切り線
-                            Spacer(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(MaterialTheme.colorScheme.surface),
+                            EditSettingRow(
+                                icon = TermIntervalBarsIcon,
+                                title = stringResource(R.string.term_edit_interval_label),
+                                value = intervalSummaryText(uiState),
+                                valueFontFamily = ibmPlexMonoFontFamily(400),
+                                onClick = { showIntervalSheet = true },
                             )
+                            EditSettingDivider()
                         }
 
-                        // 行3: 問題
-                        val challengeSummary = when (uiState.challengeTiming) {
-                            ChallengeTiming.NEVER -> stringResource(R.string.challenge_timing_never)
-                            ChallengeTiming.END_ONLY -> {
-                                val timingLabel = stringResource(R.string.challenge_timing_end_only)
-                                val levelLabel = if (uiState.challenge == ChallengeLevel.HARD) {
-                                    stringResource(R.string.challenge_level_hard)
-                                } else {
-                                    stringResource(R.string.challenge_level_easy)
-                                }
-                                stringResource(R.string.challenge_summary_format, timingLabel, levelLabel)
-                            }
-                            ChallengeTiming.EVERY_TIME -> {
-                                val timingLabel = stringResource(R.string.challenge_timing_every_time)
-                                val levelLabel = if (uiState.challenge == ChallengeLevel.HARD) {
-                                    stringResource(R.string.challenge_level_hard)
-                                } else {
-                                    stringResource(R.string.challenge_level_easy)
-                                }
-                                stringResource(R.string.challenge_summary_format, timingLabel, levelLabel)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 58.dp)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = { showChallengePicker = true },
-                                )
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Icon(
-                                imageVector = TermQuestionCircleIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.customColors.subtleText,
-                            )
-                            Text(
-                                text = stringResource(R.string.term_edit_challenge_label),
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = challengeSummary,
-                                fontSize = 14.sp,
-                                color = MaterialTheme.customColors.subtleText,
-                            )
-                            Icon(
-                                imageVector = TermChevronRightIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp),
-                                tint = MaterialTheme.customColors.subtleText,
-                            )
-                        }
+                        EditSettingRow(
+                            icon = TermQuestionCircleIcon,
+                            title = stringResource(R.string.term_edit_challenge_label),
+                            value = challengeSummaryText(uiState.challengeTiming, uiState.challenge),
+                            onClick = { showChallengePicker = true },
+                        )
                     }
                 }
 
@@ -524,11 +258,22 @@ fun AlarmEditScreen(
                                 color = MaterialTheme.customColors.subtleText,
                             )
                         }
-                        TermEditSwitch(
+                        TermAlarmSwitch(
                             checked = uiState.wakeCheck,
                             onCheckedChange = viewModel::setWakeCheck,
+                            offTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                            animated = true,
                         )
                     }
+                }
+
+                // 保存できない理由。保存ボタンの近くに出し、押しても閉じない理由が分かるようにする
+                uiState.validationError?.let { error ->
+                    Text(
+                        text = validationErrorText(error),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
 
                 // 5. 削除と保存ボタン（ピル形）
@@ -541,50 +286,28 @@ fun AlarmEditScreen(
                 ) {
                     // 削除ボタン（既存タームの場合に表示）
                     if (uiState.id != null) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(26.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = { showDeleteConfirm = true },
-                                )
-                                .padding(horizontal = 28.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.term_edit_delete),
-                                fontSize = 14.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        EditPillButton(
+                            text = stringResource(R.string.term_edit_delete),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            horizontalPadding = 28.dp,
+                            onClick = { showDeleteConfirm = true },
+                        )
                     } else {
                         Spacer(modifier = Modifier.size(1.dp))
                     }
 
-                    // 保存ボタン
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(MaterialTheme.colorScheme.primary)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = ripple(),
-                                onClick = onSave,
-                            )
-                            .padding(horizontal = 36.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.save),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    }
+                    // 保存ボタン。保存中は押せなくし、二度押しで同じタームが2件できないようにする
+                    EditPillButton(
+                        text = stringResource(R.string.save),
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        horizontalPadding = 36.dp,
+                        onClick = onSave,
+                        enabled = !uiState.isSaving,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
 

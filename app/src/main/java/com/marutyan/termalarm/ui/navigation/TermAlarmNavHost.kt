@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,9 +32,6 @@ import androidx.navigation.navArgument
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.ui.about.AboutScreen
-import com.marutyan.termalarm.ui.alarmedit.AlarmEditScreen
-import com.marutyan.termalarm.ui.alarmedit.AlarmEditViewModel
-import com.marutyan.termalarm.ui.alarmedit.AlarmEditViewModelFactory
 import com.marutyan.termalarm.ui.alarms.AlarmsScreen
 import com.marutyan.termalarm.ui.alarms.AlarmsViewModel
 import com.marutyan.termalarm.ui.alarms.AlarmsViewModelFactory
@@ -71,28 +69,16 @@ private const val ROUTE_GAME_LIST = "gameList"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_PRIVACY = "privacy"
 
+/** 設定画面。タブではなく、いま開いているタブの上へ重ねて開く。 */
+private const val ROUTE_SETTINGS = "settings"
+
 /**
  * タブの上へ重ねて開く下位の画面。
  * これらから戻るときは、下にいた画面にも動きを付けて対にするために用いる。
  */
 private val SUB_SCREEN_ROUTES =
-    setOf(NavItem.SETTINGS.route, ROUTE_GAME_LIST, ROUTE_ABOUT, ROUTE_PRIVACY)
+    setOf(ROUTE_SETTINGS, ROUTE_GAME_LIST, ROUTE_ABOUT, ROUTE_PRIVACY)
 private const val ARG_ALARM_ID = "alarmId"
-
-// タームまたは通常アラームの編集シート対象。alarmIdがnullなら新規作成、値があれば該当IDの編集
-/**
- * 開いているターム編集シートの対象。
- *
- * [openId] は開くたびに変わる番号。ViewModelを覚えておく鍵に混ぜるために持つ。
- * 新規追加はalarmIdがいつもnullなので、これが無いと2回目以降に
- * 前回の「保存済み」の状態を引き継いだViewModelが使い回され、開いた直後に閉じてしまう。
- */
-private data class EditTarget(val alarmId: Long?, val openId: Long = nextEditOpenId())
-
-/** 編集シートを開くたびに1つ増える番号。ViewModelの鍵を毎回変えるために用いる。 */
-private var editOpenCounter: Long = 0L
-
-private fun nextEditOpenId(): Long = ++editOpenCounter
 
 // SET_ALARM等の外部インテントを受けたAlarmIntentActivity(ui.intent)がMainActivity起動時に付ける拡張。
 // 値が-1なら新規作成、0以上ならそのidの編集シートをホーム画面上で開く。他パッケージから参照するためpublic。
@@ -118,26 +104,19 @@ fun TermAlarmNavHost(
 
     // 起動時のディープリンクIntentを処理し、指定されたタブ画面へ遷移する
     LaunchedEffect(Unit) {
-        val launchIntent = (context as? Activity)?.intent
-        launchIntent?.getStringExtra(EXTRA_DEEPLINK_TAB)?.let { name ->
-            // EXTRA_DEEPLINK_ALARM_IDが指定されている場合はホーム画面にシートを重ねるためタブ移動を行わない
-            if (launchIntent.hasExtra(EXTRA_DEEPLINK_ALARM_ID)) return@let
-            val targetItem = when (name) {
-                "TIMER" -> NavItem.TIMER
-                "STOPWATCH" -> NavItem.STOPWATCH
-                "ALARM", "TERMS" -> NavItem.TERMS
-                "SETTINGS" -> NavItem.SETTINGS
-                else -> null
-            }
-            targetItem?.let { item ->
-                navController.navigate(item.route) {
-                    popUpTo(NavItem.TERMS.route) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
-                }
-            }
+        when (val target = consumeDeepLinkTab(context as? Activity)) {
+            null -> Unit
+            DeepLinkTab.Settings -> navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
+            is DeepLinkTab.Tab -> navController.navigateToTab(target.item)
         }
     }
+
+    // 設定・プライバシーポリシー・ライセンスは、どのタブからも同じ形で上へ重ねて開く。
+    // 設定へpopUpToを付けると、戻ったときに元のタブではなくホームへ戻ってしまう
+    val openSettings = { navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true } }
+    val openPrivacyPolicy = { navController.navigate(ROUTE_PRIVACY) }
+    val openAbout = { navController.navigate(ROUTE_ABOUT) }
+    val scheduleStore = remember(context) { AlarmSchedulerStore(context.applicationContext) }
 
     // 端の引っ張りで戻すとき、閉じる画面をずらす量
     val backShiftPx = rememberScreenBackShiftPx()
@@ -147,16 +126,6 @@ fun TermAlarmNavHost(
     val currentRoute = navBackStackEntry?.destination?.route
     val baseRoute = currentRoute?.substringBefore("?")?.substringBefore("/")
     val currentNavItem = NavItem.entries.find { it.route == baseRoute }
-
-    val mainNavItems = remember {
-        listOf(
-            NavItem.TERMS,
-            NavItem.STANDARD_ALARM,
-            NavItem.RECORD,
-            NavItem.TIMER,
-            NavItem.STOPWATCH,
-        )
-    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -195,54 +164,35 @@ fun TermAlarmNavHost(
             ) {
                 // 1. ターム（ホーム画面）
                 composable(NavItem.TERMS.route) {
-                    val scheduleStore = remember(context) { AlarmSchedulerStore(context.applicationContext) }
                     val viewModel: HomeViewModel =
                         viewModel(factory = HomeViewModelFactory(repository, scheduleStore))
                     val terms by viewModel.terms.collectAsStateWithLifecycle()
                     val activity = context as? Activity
-                    val initialTermEndId = remember {
-                        val id = activity?.intent?.getLongExtra(EXTRA_DEEPLINK_END_TERM_ID, -1L) ?: -1L
-                        activity?.intent?.removeExtra(EXTRA_DEEPLINK_END_TERM_ID)
-                        if (id >= 0) id else null
+                    // 回転しても開いたままにするため、rememberSaveableで持つ。
+                    // 初期値はディープリンクから一度だけ読み、読んだら消す
+                    var termEndAlarmId by rememberSaveable {
+                        mutableStateOf(consumeDeepLinkEndTermId(activity))
                     }
-                    var termEndAlarmId by remember { mutableStateOf<Long?>(initialTermEndId) }
-
-                    // ディープリンクまたは画面操作によるターム編集シートの表示対象
-                    val initialEditTarget = remember {
-                        if (activity?.intent?.hasExtra(EXTRA_DEEPLINK_ALARM_ID) == true) {
-                            val id = activity.intent.getLongExtra(EXTRA_DEEPLINK_ALARM_ID, -1L)
-                            activity.intent.removeExtra(EXTRA_DEEPLINK_ALARM_ID)
-                            val alarmId = if (id >= 0L) id else null
-                            EditTarget(alarmId = alarmId)
-                        } else {
-                            null
-                        }
+                    var editTarget by rememberSaveable(stateSaver = EditTargetSaver) {
+                        mutableStateOf(consumeDeepLinkEditTarget(activity))
                     }
-                    var editTarget by remember { mutableStateOf(initialEditTarget) }
 
                     HomeScreen(
                         viewModel = viewModel,
                         onAddTerm = { editTarget = EditTarget(alarmId = null) },
                         onEditTerm = { id -> editTarget = EditTarget(alarmId = id) },
                         onEndTodayTerm = { id -> termEndAlarmId = id },
-                        onOpenSettings = {
-                            navController.navigate(NavItem.SETTINGS.route) {
-                                popUpTo(NavItem.TERMS.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        onOpenPrivacyPolicy = { navController.navigate(ROUTE_PRIVACY) },
-                        onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+                        onOpenSettings = openSettings,
+                        onOpenPrivacyPolicy = openPrivacyPolicy,
+                        onOpenAbout = openAbout,
                     )
 
                     editTarget?.let { target ->
-                        val editViewModel: AlarmEditViewModel = viewModel(
-                            key = "term_edit_${target.alarmId ?: "new"}_${target.openId}",
-                            factory = AlarmEditViewModelFactory(repository, context, target.alarmId, isSingleAlarm = false),
-                        )
-                        AlarmEditScreen(
-                            viewModel = editViewModel,
+                        EditSheetHost(
+                            target = target,
+                            isSingleAlarm = false,
+                            repository = repository,
+                            scheduleStore = scheduleStore,
                             onClose = { editTarget = null },
                         )
                     }
@@ -266,31 +216,24 @@ fun TermAlarmNavHost(
 
                 // 2. 通常アラーム画面
                 composable(NavItem.STANDARD_ALARM.route) {
-                    val viewModel: AlarmsViewModel = viewModel(factory = AlarmsViewModelFactory(repository, remember(context) { AlarmSchedulerStore(context.applicationContext) }))
-                    var editTarget by remember { mutableStateOf<EditTarget?>(null) }
+                    val viewModel: AlarmsViewModel = viewModel(factory = AlarmsViewModelFactory(repository, scheduleStore))
+                    var editTarget by rememberSaveable(stateSaver = EditTargetSaver) { mutableStateOf<EditTarget?>(null) }
 
                     AlarmsScreen(
                         viewModel = viewModel,
                         onAddAlarm = { editTarget = EditTarget(alarmId = null) },
                         onEditAlarm = { id -> editTarget = EditTarget(alarmId = id) },
-                        onOpenSettings = {
-                            navController.navigate(NavItem.SETTINGS.route) {
-                                popUpTo(NavItem.TERMS.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        onOpenPrivacyPolicy = { navController.navigate(ROUTE_PRIVACY) },
-                        onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+                        onOpenSettings = openSettings,
+                        onOpenPrivacyPolicy = openPrivacyPolicy,
+                        onOpenAbout = openAbout,
                     )
 
                     editTarget?.let { target ->
-                        val editViewModel: AlarmEditViewModel = viewModel(
-                            key = "alarm_edit_${target.alarmId ?: "new"}_${target.openId}",
-                            factory = AlarmEditViewModelFactory(repository, context, target.alarmId, isSingleAlarm = true),
-                        )
-                        AlarmEditScreen(
-                            viewModel = editViewModel,
+                        EditSheetHost(
+                            target = target,
+                            isSingleAlarm = true,
+                            repository = repository,
+                            scheduleStore = scheduleStore,
                             onClose = { editTarget = null },
                         )
                     }
@@ -304,15 +247,9 @@ fun TermAlarmNavHost(
                     )
                     RecordsScreen(
                         viewModel = viewModel,
-                        onOpenSettings = {
-                            navController.navigate(NavItem.SETTINGS.route) {
-                                popUpTo(NavItem.TERMS.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        onOpenPrivacyPolicy = { navController.navigate(ROUTE_PRIVACY) },
-                        onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+                        onOpenSettings = openSettings,
+                        onOpenPrivacyPolicy = openPrivacyPolicy,
+                        onOpenAbout = openAbout,
                     )
                 }
 
@@ -322,15 +259,9 @@ fun TermAlarmNavHost(
                     val viewModel: TimerViewModel = viewModel(factory = TimerViewModelFactory(timerRepository, context))
                     TimerScreen(
                         viewModel = viewModel,
-                        onOpenSettings = {
-                            navController.navigate(NavItem.SETTINGS.route) {
-                                popUpTo(NavItem.TERMS.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        onOpenPrivacyPolicy = { navController.navigate(ROUTE_PRIVACY) },
-                        onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+                        onOpenSettings = openSettings,
+                        onOpenPrivacyPolicy = openPrivacyPolicy,
+                        onOpenAbout = openAbout,
                     )
                 }
 
@@ -340,22 +271,16 @@ fun TermAlarmNavHost(
                     val viewModel: StopwatchViewModel = viewModel(factory = StopwatchViewModelFactory(stopwatchRepository, context))
                     StopwatchScreen(
                         viewModel = viewModel,
-                        onOpenSettings = {
-                            navController.navigate(NavItem.SETTINGS.route) {
-                                popUpTo(NavItem.TERMS.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        onOpenPrivacyPolicy = { navController.navigate(ROUTE_PRIVACY) },
-                        onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
+                        onOpenSettings = openSettings,
+                        onOpenPrivacyPolicy = openPrivacyPolicy,
+                        onOpenAbout = openAbout,
                     )
                 }
 
                 // 6. 設定。タブではなく上へ重ねて開く下位の画面なので、
                 // 出し入れの動きは他の下位の画面と同じにする
                 composable(
-                    NavItem.SETTINGS.route,
+                    ROUTE_SETTINGS,
                     enterTransition = { screenOpenEnter() },
                     exitTransition = { screenOpenExit() },
                     popEnterTransition = { screenCloseEnter() },
@@ -436,16 +361,10 @@ fun TermAlarmNavHost(
         }
 
         // 5つの主要画面を表示している場合に下の帯を表示する
-        if (currentNavItem != null && currentNavItem in mainNavItems) {
+        if (currentNavItem != null) {
             TermAlarmBottomBar(
                 selectedItem = currentNavItem,
-                onSelectItem = { item ->
-                    navController.navigate(item.route) {
-                        popUpTo(NavItem.TERMS.route) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
+                onSelectItem = { item -> navController.navigateToTab(item) },
             )
         }
     }

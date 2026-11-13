@@ -1,14 +1,167 @@
 package com.marutyan.termalarm.ui.alarmedit
 
+import com.marutyan.termalarm.alarm.FakeScheduleStore
+import com.marutyan.termalarm.data.AlarmRepository
+import com.marutyan.termalarm.data.FakeAlarmDao
+import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.ChallengeLevel
 import com.marutyan.termalarm.domain.ChallengeTiming
 import java.time.DayOfWeek
+import java.time.LocalDate
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class AlarmEditViewModelKtTest {
+
+    private lateinit var repository: AlarmRepository
+    private lateinit var store: FakeScheduleStore
+
+    @Before
+    fun setUp() {
+        repository = AlarmRepository(FakeAlarmDao())
+        store = FakeScheduleStore(repository)
+    }
+
+    // ViewModelの処理は別のスレッドで進むため、条件が満たされるまで実時間で待つ
+    private fun waitUntil(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "5秒待っても条件を満たさなかった" }
+            Thread.sleep(10)
+        }
+    }
+
+    // 7:00〜9:00・5分間隔・月曜のターム
+    private fun term(): AlarmSchedule = AlarmSchedule(
+        id = 0L,
+        startMinutes = 7 * 60,
+        endMinutes = 9 * 60,
+        startIntervalMinutes = 5,
+        endIntervalMinutes = 5,
+        repeatDays = setOf(DayOfWeek.MONDAY),
+        label = "",
+        enabled = true,
+    )
+
+    private fun openLoaded(id: Long): AlarmEditViewModel {
+        val viewModel = AlarmEditViewModel(repository, store, alarmId = id)
+        waitUntil { !viewModel.uiState.isLoading }
+        return viewModel
+    }
+
+    @Test
+    fun `鳴動が1回になる間隔はエラーになり保存されない`() = runBlocking {
+        val viewModel = AlarmEditViewModel(repository, store, alarmId = null)
+        // 7:00〜8:00を90分間隔にすると、7:00の1回しか鳴らない
+        viewModel.setEndMinutes(8 * 60)
+        viewModel.setInterval(isVariable = false, startInterval = 90, endInterval = 90)
+        assertEquals(AlarmEditValidationError.INTERVAL_TOO_LARGE, viewModel.uiState.validationError)
+
+        viewModel.save()
+        Thread.sleep(100)
+        assertFalse(viewModel.uiState.isSaved)
+        assertTrue(repository.observeAll().first().isEmpty())
+    }
+
+    @Test
+    fun `保存を素早く2回押しても新規のタームは1件だけできる`() = runBlocking {
+        val viewModel = AlarmEditViewModel(repository, store, alarmId = null)
+        viewModel.save()
+        viewModel.save()
+        waitUntil { viewModel.uiState.isSaved }
+        // 2回目の保存が遅れて走っていないことを確かめるため、少し待ってから数える
+        Thread.sleep(100)
+
+        val saved = repository.observeAll().first()
+        assertEquals(1, saved.size)
+        // 保存と一緒に予約も入る
+        assertEquals(listOf(saved.single().id), store.rescheduled)
+    }
+
+    @Test
+    fun `タームの開始と終了を同じ時刻にするとエラーになり通常アラームへ変わらない`() = runBlocking {
+        val id = repository.add(term())
+        val viewModel = openLoaded(id)
+
+        viewModel.setEndMinutes(7 * 60)
+        assertEquals(AlarmEditValidationError.SAME_START_AND_END, viewModel.uiState.validationError)
+
+        viewModel.save()
+        Thread.sleep(100)
+        assertFalse(viewModel.uiState.isSaved)
+        assertEquals(9 * 60, repository.getById(id)!!.endMinutes)
+        assertTrue(store.rescheduled.isEmpty())
+    }
+
+    @Test
+    fun `編集中に起きた自動オフとタームの終了を保存で元に戻さない`() = runBlocking {
+        val id = repository.add(term())
+        val viewModel = openLoaded(id)
+
+        // シートを開いている間に、別の場所でオフになり、今日のタームも終了された
+        val skipped = LocalDate.of(2026, 11, 16)
+        repository.update(repository.getById(id)!!.copy(enabled = false, skippedSessionStart = skipped))
+
+        viewModel.setLabel("朝")
+        viewModel.save()
+        waitUntil { viewModel.uiState.isSaved }
+
+        val saved = repository.getById(id)!!
+        assertEquals("朝", saved.label)
+        assertFalse(saved.enabled)
+        assertEquals(skipped, saved.skippedSessionStart)
+        // オフのまま保存したので予約は取り消される
+        assertEquals(listOf(id), store.cancelled)
+    }
+
+    @Test
+    fun `シートで切り替えた有効無効は保存される`() = runBlocking {
+        val id = repository.add(term())
+        val viewModel = openLoaded(id)
+
+        viewModel.setEnabled(false)
+        viewModel.save()
+        waitUntil { viewModel.uiState.isSaved }
+
+        assertFalse(repository.getById(id)!!.enabled)
+    }
+
+    @Test
+    fun `開いたタームが削除されていたらシートを閉じる`() {
+        val viewModel = AlarmEditViewModel(repository, store, alarmId = 999L)
+        waitUntil { !viewModel.uiState.isLoading }
+        assertTrue(viewModel.uiState.isDeleted)
+    }
+
+    @Test
+    fun `削除すると予約も取り消される`() = runBlocking {
+        val id = repository.add(term())
+        val viewModel = openLoaded(id)
+
+        viewModel.delete()
+        waitUntil { viewModel.uiState.isDeleted }
+
+        assertNull(repository.getById(id))
+        assertEquals(listOf(id), store.cancelled)
+    }
+
+    @Test
+    fun `他の間隔は1から120分だけを受け付け範囲外を別の値へ置き換えない`() {
+        assertNull(parseCustomIntervalMinutes(""))
+        assertNull(parseCustomIntervalMinutes("0"))
+        assertNull(parseCustomIntervalMinutes("121"))
+        assertNull(parseCustomIntervalMinutes("500"))
+        // Intに収まらない値
+        assertNull(parseCustomIntervalMinutes("99999999999"))
+        assertEquals(1, parseCustomIntervalMinutes("1"))
+        assertEquals(120, parseCustomIntervalMinutes("120"))
+    }
 
     @Test
     fun `AlarmEditUiStateからAlarmScheduleへの変換が正しく値を受け渡す`() {
@@ -16,7 +169,8 @@ class AlarmEditViewModelKtTest {
             id = 42L,
             startMinutes = 420,
             endMinutes = 480,
-            intervalMinutes = 10,
+            startIntervalMinutes = 10,
+            endIntervalMinutes = 10,
             repeatDays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY),
             label = "起床",
             enabled = true,

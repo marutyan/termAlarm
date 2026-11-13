@@ -2,6 +2,7 @@ package com.marutyan.termalarm.ui.permission
 
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.NotificationManagerCompat
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,17 +64,28 @@ fun setNotificationPermissionRequested(context: Context) {
 }
 
 /**
- * 通知権限（POST_NOTIFICATIONS）が未許可の場合にホーム画面上部で案内するバナー。
- * アプリ起動直後に勝手に要求せず、バナーのボタン操作時に要求する。一度断られた後は設定画面へ案内する。
+ * アプリの通知が出せるか。実行時権限(POST_NOTIFICATIONS)に加え、端末の設定でアプリの通知全体が切られていないかも見る。
+ * 権限を許可したあとに設定から通知を切られると、権限だけを見ていては気づけないため。
+ *
+ * 鳴動用のチャンネルだけを切った場合の判定は、そのチャンネルのIDが鳴動のサービスの中に閉じているため、ここではまだ見ていない。
+ */
+private fun areNotificationsAllowed(context: Context): Boolean =
+    NotificationPermission.isGranted(context) &&
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+/**
+ * 通知が出せない場合にホーム画面上部で案内するバナー。
+ * アプリ起動直後に勝手に要求せず、バナーのボタン操作時に要求する。一度断られた後や、
+ * 権限はあるが設定で通知が切られている場合は設定画面へ案内する。
  */
 @Composable
 fun NotificationPermissionBanner() {
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(NotificationPermission.isGranted(context)) }
+    var granted by remember { mutableStateOf(areNotificationsAllowed(context)) }
     var hasRequested by remember { mutableStateOf(isNotificationPermissionRequested(context)) }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-        granted = isGranted
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = areNotificationsAllowed(context)
         hasRequested = true
         setNotificationPermissionRequested(context)
     }
@@ -83,7 +95,7 @@ fun NotificationPermissionBanner() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                granted = NotificationPermission.isGranted(context)
+                granted = areNotificationsAllowed(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -91,7 +103,10 @@ fun NotificationPermissionBanner() {
     }
 
     if (!granted) {
-        val actionLabel = if (!hasRequested) {
+        // 権限そのものがまだ無く、一度も求めていないときだけ要求する。それ以外は設定画面で直してもらう
+        val canRequest = !hasRequested && !NotificationPermission.isGranted(context) &&
+            NotificationPermission.isRuntimeRequestRequired()
+        val actionLabel = if (canRequest) {
             stringResource(R.string.notification_permission_action_request)
         } else {
             stringResource(R.string.open_settings)
@@ -100,7 +115,7 @@ fun NotificationPermissionBanner() {
             message = stringResource(R.string.notification_permission_banner),
             actionLabel = actionLabel,
             onAction = {
-                if (!hasRequested && NotificationPermission.isRuntimeRequestRequired()) {
+                if (canRequest) {
                     launcher.launch(NotificationPermission.PERMISSION)
                 } else {
                     context.startActivity(appSettingsIntent(context.packageName))

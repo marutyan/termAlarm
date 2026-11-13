@@ -1,16 +1,9 @@
 package com.marutyan.termalarm.ui.alarmlist
 
-import java.time.DayOfWeek
-
 /**
- * ui/alarmedit/ および timer/ からの古い参照を解決するための互換定義。
- * 後続タスクで該当コードが刷新された際に削除する。
+ * 起動時に開くタブの名前。タイマーの通知が[TIMER]の名前をIntentへ付け、ナビゲーションがそれを読む。
+ * 通知の側がこのパッケージ名で参照しているため、置き場所と違うパッケージ名のまま残している。
  */
 enum class TermAlarmTab {
-    ALARM,
-    CLOCK,
     TIMER,
-    STOPWATCH,
 }
-
-fun orderedDaysOfWeek(): List<DayOfWeek> = DayOfWeek.entries

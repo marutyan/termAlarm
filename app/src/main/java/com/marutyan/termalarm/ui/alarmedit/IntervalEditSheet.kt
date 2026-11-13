@@ -1,13 +1,10 @@
 package com.marutyan.termalarm.ui.alarmedit
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,7 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,7 +38,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.marutyan.termalarm.R
-import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.domain.calculateOccurrenceOffsets
 import com.marutyan.termalarm.domain.occurrenceCount
 import com.marutyan.termalarm.ui.common.clockTimePattern
@@ -84,26 +78,38 @@ fun IntervalEditDialog(
     var editingStartSide by rememberSaveable { mutableStateOf(true) }
     var showCustomIntervalDialog by rememberSaveable { mutableStateOf(false) }
 
-    // domain関数を用いてプレビューを計算する
+    // 編集画面の保存と同じ変換でプレビューを作る。等間隔のときに終了側の間隔を無視する規則を1か所にするため
     val previewSchedule = remember(startMinutes, endMinutes, isVariable, startInterval, endInterval) {
-        AlarmSchedule(
-            id = 0L,
+        AlarmEditUiState(
             startMinutes = startMinutes,
             endMinutes = endMinutes,
+            isVariableInterval = isVariable,
             startIntervalMinutes = startInterval,
-            endIntervalMinutes = if (isVariable) endInterval else startInterval,
-            repeatDays = emptySet(),
-            label = "",
-            enabled = true,
-        )
+            endIntervalMinutes = endInterval,
+        ).toSchedule(existingSkippedSessionStart = null)
     }
     val count = remember(previewSchedule) { occurrenceCount(previewSchedule) }
+    // 1回しか鳴らない組み合わせは保存できないため、ここで「決定」を押せなくする
+    val isTooLarge = remember(previewSchedule) { isIntervalTooLarge(previewSchedule) }
     val timePattern = remember { clockTimePattern(false) }
     val timesString = remember(previewSchedule, timePattern) {
         val offsets = calculateOccurrenceOffsets(previewSchedule)
         val formatted = offsets.map { offset -> formatClockMinutes((startMinutes + offset) % 1440, timePattern) }
         formatOccurrenceTimesPreview(formatted)
     }
+
+    // チップや「他」で選んだ値を、いま編集している側へ当てはめる。等間隔なら開始と終了の両方に入れる
+    val applyInterval: (Int) -> Unit = { minutes ->
+        if (!isVariable) {
+            startInterval = minutes
+            endInterval = minutes
+        } else if (editingStartSide) {
+            startInterval = minutes
+        } else {
+            endInterval = minutes
+        }
+    }
+    val currentEditingValue = if (!isVariable || editingStartSide) startInterval else endInterval
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -153,63 +159,16 @@ fun IntervalEditDialog(
                             .fillMaxWidth()
                             .padding(horizontal = 22.dp),
                     ) {
-                        // 等間隔ボタン
-                        val isConstantSelected = !isVariable
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isConstantSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isConstantSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = { isVariable = false },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.term_edit_interval_constant),
-                                fontSize = 14.sp,
-                                color = if (isConstantSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        // 加速ボタン
-                        val isAccelerateSelected = isVariable
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isAccelerateSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isAccelerateSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(10.dp),
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = { isVariable = true },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.term_edit_interval_accelerate),
-                                fontSize = 14.sp,
-                                color = if (isAccelerateSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        IntervalModeButton(
+                            text = stringResource(R.string.term_edit_interval_constant),
+                            selected = !isVariable,
+                            onClick = { isVariable = false },
+                        )
+                        IntervalModeButton(
+                            text = stringResource(R.string.term_edit_interval_accelerate),
+                            selected = isVariable,
+                            onClick = { isVariable = true },
+                        )
                     }
 
                     // 分数設定カード
@@ -233,51 +192,13 @@ fun IntervalEditDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.Bottom,
                                 ) {
-                                    // 開始側
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.term_edit_interval_start),
-                                            fontSize = 13.sp,
-                                            fontFamily = ibmPlexMonoFontFamily(400),
-                                            letterSpacing = 0.14.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    if (editingStartSide) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                                )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (editingStartSide) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                                    shape = RoundedCornerShape(8.dp),
-                                                )
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = ripple(),
-                                                    onClick = { editingStartSide = true },
-                                                )
-                                                .padding(start = 10.dp, top = 4.dp, end = 10.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Text(
-                                                text = "$startInterval",
-                                                fontSize = 22.sp,
-                                                fontWeight = FontWeight.Light,
-                                                fontFamily = ibmPlexMonoFontFamily(300),
-                                                color = if (editingStartSide) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.unit_minutes),
-                                                fontSize = 13.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
+                                    IntervalSideBox(
+                                        label = stringResource(R.string.term_edit_interval_start),
+                                        minutes = startInterval,
+                                        selected = editingStartSide,
+                                        onClick = { editingStartSide = true },
+                                        horizontalAlignment = Alignment.Start,
+                                    )
 
                                     // 矢印アイコン
                                     Box(
@@ -292,128 +213,41 @@ fun IntervalEditDialog(
                                         )
                                     }
 
-                                    // 終了側
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    IntervalSideBox(
+                                        label = stringResource(R.string.term_edit_interval_end),
+                                        minutes = endInterval,
+                                        selected = !editingStartSide,
+                                        onClick = { editingStartSide = false },
                                         horizontalAlignment = Alignment.End,
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.term_edit_interval_end),
-                                            fontSize = 13.sp,
-                                            fontFamily = ibmPlexMonoFontFamily(400),
-                                            letterSpacing = 0.14.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    if (!editingStartSide) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                                )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (!editingStartSide) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                                    shape = RoundedCornerShape(8.dp),
-                                                )
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = ripple(),
-                                                    onClick = { editingStartSide = false },
-                                                )
-                                                .padding(start = 10.dp, top = 4.dp, end = 10.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Text(
-                                                text = "$endInterval",
-                                                fontSize = 22.sp,
-                                                fontWeight = FontWeight.Light,
-                                                fontFamily = ibmPlexMonoFontFamily(300),
-                                                color = if (!editingStartSide) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.unit_minutes),
-                                                fontSize = 13.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
 
                             // プリセットチップ（1, 3, 5, 10, 15 と「他」）
-                            val currentEditingValue = if (!isVariable || editingStartSide) startInterval else endInterval
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 INTERVAL_PRESETS_MINUTES.forEach { preset ->
                                     val isSelected = currentEditingValue == preset
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 38.dp, height = 36.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                            )
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                                shape = RoundedCornerShape(8.dp),
-                                            )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = ripple(),
-                                                onClick = {
-                                                    if (!isVariable) {
-                                                        startInterval = preset
-                                                        endInterval = preset
-                                                    } else if (editingStartSide) {
-                                                        startInterval = preset
-                                                    } else {
-                                                        endInterval = preset
-                                                    }
-                                                },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = preset.toString(),
-                                            fontSize = 14.sp,
-                                            fontFamily = ibmPlexMonoFontFamily(400),
-                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-
-                                // 「他」チップ
-                                val isCustom = currentEditingValue !in INTERVAL_PRESETS_MINUTES
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 38.dp, height = 36.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (isCustom) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                            shape = RoundedCornerShape(8.dp),
-                                        )
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = ripple(),
-                                            onClick = { showCustomIntervalDialog = true },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.term_edit_interval_other),
-                                        fontSize = 14.sp,
-                                        fontFamily = ibmPlexMonoFontFamily(400),
-                                        color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    IntervalChip(
+                                        text = preset.toString(),
+                                        selected = isSelected,
+                                        // 既定値のチップは選ぶと主役の色で塗りつぶす
+                                        selectedColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.onPrimary,
+                                        onClick = { applyInterval(preset) },
                                     )
                                 }
+
+                                // 「他」チップ。既定値以外の間隔のとき選ばれている見た目にする
+                                IntervalChip(
+                                    text = stringResource(R.string.term_edit_interval_other),
+                                    selected = currentEditingValue !in INTERVAL_PRESETS_MINUTES,
+                                    selectedColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    onClick = { showCustomIntervalDialog = true },
+                                )
                             }
                         }
                     }
@@ -442,58 +276,22 @@ fun IntervalEditDialog(
                             maxLines = 1,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (isTooLarge) {
+                            Text(
+                                text = stringResource(R.string.term_edit_error_interval_too_large),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
 
                     // ボタン行（キャンセル・決定）
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // キャンセルボタン
-                        Box(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = onDismiss,
-                                )
-                                .padding(horizontal = 20.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.cancel),
-                                fontSize = 14.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        // 決定ボタン
-                        Box(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(MaterialTheme.colorScheme.primary)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(),
-                                    onClick = { onConfirm(isVariable, startInterval, endInterval) },
-                                )
-                                .padding(horizontal = 24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.decide),
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
-                    }
+                    CancelDecideButtons(
+                        onCancel = onDismiss,
+                        onDecide = { onConfirm(isVariable, startInterval, endInterval) },
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 2.dp),
+                        decideEnabled = !isTooLarge,
+                    )
                 }
             }
         }
@@ -501,47 +299,158 @@ fun IntervalEditDialog(
 
     // 任意の分数を入力するダイアログ
     if (showCustomIntervalDialog) {
-        var customInput by remember {
-            mutableStateOf(
-                (if (!isVariable || editingStartSide) startInterval else endInterval).toString(),
-            )
-        }
-        AlertDialog(
-            onDismissRequest = { showCustomIntervalDialog = false },
-            title = { Text(stringResource(R.string.term_edit_custom_interval_title)) },
-            text = {
-                OutlinedTextField(
-                    value = customInput,
-                    onValueChange = { customInput = it.filter { ch -> ch.isDigit() } },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    suffix = { Text(stringResource(R.string.unit_minutes)) },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val parsed = customInput.toIntOrNull()?.coerceIn(CUSTOM_INTERVAL_MIN, CUSTOM_INTERVAL_MAX) ?: 5
-                        if (!isVariable) {
-                            startInterval = parsed
-                            endInterval = parsed
-                        } else if (editingStartSide) {
-                            startInterval = parsed
-                        } else {
-                            endInterval = parsed
-                        }
-                        showCustomIntervalDialog = false
-                    },
-                ) {
-                    Text(stringResource(R.string.ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomIntervalDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
+        CustomIntervalDialog(
+            initialMinutes = currentEditingValue,
+            onDismiss = { showCustomIntervalDialog = false },
+            onConfirm = { minutes ->
+                applyInterval(minutes)
+                showCustomIntervalDialog = false
             },
         )
     }
 }
 
+/** 「等間隔」「加速」の切り替えボタン。2つを横に均等に並べる。 */
+@Composable
+private fun RowScope.IntervalModeButton(text: String, selected: Boolean, onClick: () -> Unit) {
+    SelectableChip(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        selectedColor = MaterialTheme.colorScheme.primaryContainer,
+        unselectedColor = MaterialTheme.colorScheme.surfaceContainer,
+        unselectedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        modifier = Modifier
+            .weight(1f)
+            .height(44.dp),
+    ) {
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 加速のときの開始側・終了側の間隔。押すとその側をチップで変えられるようにする。 */
+@Composable
+private fun IntervalSideBox(
+    label: String,
+    minutes: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    horizontalAlignment: Alignment.Horizontal,
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = horizontalAlignment,
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontFamily = ibmPlexMonoFontFamily(400),
+            letterSpacing = 0.14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SelectableChip(
+            selected = selected,
+            onClick = onClick,
+            shape = RoundedCornerShape(8.dp),
+            selectedColor = MaterialTheme.colorScheme.primaryContainer,
+            unselectedColor = Color.Transparent,
+            unselectedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, top = 4.dp, end = 10.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "$minutes",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Light,
+                    fontFamily = ibmPlexMonoFontFamily(300),
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.unit_minutes),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 間隔のチップ(38dp×36dp)。既定値のチップと「他」で、選ばれたときの塗り方だけが違う。 */
+@Composable
+private fun IntervalChip(
+    text: String,
+    selected: Boolean,
+    selectedColor: Color,
+    selectedTextColor: Color,
+    onClick: () -> Unit,
+) {
+    SelectableChip(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        selectedColor = selectedColor,
+        unselectedColor = Color.Transparent,
+        unselectedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        modifier = Modifier.size(width = 38.dp, height = 36.dp),
+    ) {
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            fontFamily = ibmPlexMonoFontFamily(400),
+            color = if (selected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 「他」から任意の分数を入れるダイアログ。
+ * 1〜120分の範囲外や空欄ではOKを押せなくし、範囲を案内する。黙って別の値へ置き換えないため。
+ */
+@Composable
+private fun CustomIntervalDialog(
+    initialMinutes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var customInput by rememberSaveable { mutableStateOf(initialMinutes.toString()) }
+    val parsed = parseCustomIntervalMinutes(customInput)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.term_edit_custom_interval_title)) },
+        text = {
+            OutlinedTextField(
+                value = customInput,
+                onValueChange = { customInput = it.filter { ch -> ch.isDigit() } },
+                singleLine = true,
+                isError = parsed == null,
+                supportingText = if (parsed == null) {
+                    { Text(stringResource(R.string.term_edit_custom_interval_range, CUSTOM_INTERVAL_MIN, CUSTOM_INTERVAL_MAX)) }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                suffix = { Text(stringResource(R.string.unit_minutes)) },
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = parsed != null,
+                onClick = { parsed?.let(onConfirm) },
+            ) {
+                Text(stringResource(R.string.ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
