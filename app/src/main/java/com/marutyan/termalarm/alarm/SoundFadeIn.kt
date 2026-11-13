@@ -17,6 +17,9 @@ import kotlinx.coroutines.launch
  * 端末のアラーム音量(STREAM_ALARM)には触れず、MediaPlayer側の音量だけを変える。
  * 端末の設定を書き換えるとアプリを消しても戻らず、利用者に迷惑がかかるため。
  *
+ * 音源を開く処理([prepareRinging])と鳴らし始める処理([beginRinging])を分けてあるのは、
+ * 開く処理に時間がかかり、呼び出し側がその間に鳴らす対象が変わっていないかを確かめられるようにするため。
+ *
  * 上げきる時間は呼び出し側が決める。アラームは寝ている人を起こすため長くかけ、
  * タイマーは起きている人へ知らせるだけなので短くする。
  */
@@ -28,25 +31,6 @@ object SoundFadeIn {
     private const val STEP_MILLIS = 100L
 
     /**
-     * 鳴らす音を用意して再生を始め、指定の秒数かけて音量を上げる。
-     *
-     * アラームもタイマーも「マナーモードでも鳴らす」「繰り返す」「小さい音から上げる」が同じなので、
-     * ここへまとめる。同じ手順を書き写すと、片方だけ直して食い違う。
-     *
-     * 音源を開けなかった場合はnullを返す。呼び出し側は鳴らせなかったものとして扱うこと。
-     */
-    fun startRinging(
-        context: Context,
-        scope: CoroutineScope,
-        preferredUri: String?,
-        fadeInSeconds: Number,
-    ): MediaPlayer? {
-        val player = prepareRinging(context, preferredUri) ?: return null
-        beginRinging(scope, player, fadeInSeconds)
-        return player
-    }
-
-    /**
      * 音源を開いて、あとは鳴らすだけの状態にする。鳴らし始めるのは[beginRinging]。
      *
      * 開く処理(prepare)は音源の読み込みを伴い、数百ミリ秒かかることがある。
@@ -55,6 +39,7 @@ object SoundFadeIn {
      * 選ばれている音を開けないときは、端末の既定の音、端末に組み込みの音、の順に試す。
      * 選んだ音がロックを解除しないと読めない場所にあると、再起動した直後に開けない。
      * 音が出ないと寝ている人は気づけないため、必ず何かを鳴らせるようにする。
+     * それでもどれも開けないときはnullを返す。呼び出し側は振動など音以外の手段で知らせること。
      */
     fun prepareRinging(context: Context, preferredUri: String?): MediaPlayer? {
         val candidates = listOfNotNull(
@@ -80,15 +65,19 @@ object SoundFadeIn {
         return null
     }
 
-    /** [prepareRinging]で用意した音を鳴らし始め、指定の秒数かけて音量を上げる。 */
-    fun beginRinging(scope: CoroutineScope, player: MediaPlayer, fadeInSeconds: Number) {
+    /**
+     * [prepareRinging]で用意した音を鳴らし始め、指定の秒数かけて音量を上げる。
+     * 音量を上げている途中のJobを返す(フェードインしないときはnull)。止めるときにplayerを解放する前にキャンセルする。
+     * キャンセルしないと、解放した後も音量を上げる処理が最後まで回り続ける。
+     */
+    fun beginRinging(scope: CoroutineScope, player: MediaPlayer, fadeInSeconds: Number): Job? {
         runCatching { player.start() }
         val duration = durationMillisOrNull(fadeInSeconds)
         if (duration == null) {
             runCatching { player.setVolume(1f, 1f) }
-        } else {
-            start(scope, player, duration)
+            return null
         }
+        return start(scope, player, duration)
     }
 
     /**

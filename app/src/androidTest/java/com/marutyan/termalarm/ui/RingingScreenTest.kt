@@ -7,7 +7,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.marutyan.termalarm.alarm.RingingContent
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.ui.theme.TermAlarmTheme
@@ -156,7 +158,9 @@ class RingingScreenTest {
         composeTestRule.onNodeWithText("ストップ").performClick()
         assertTrue("ストップがクリックされたこと", stopClicked)
 
-        composeTestRule.onNodeWithText("タームを終了").performClick()
-        assertTrue("ターム終了がクリックされたこと", endTermClicked)
+        // 「タームを終了」は誤操作を防ぐため800msの長押しでだけ動く。短いタップでは動かないので、それより長く押す
+        composeTestRule.onNodeWithText("タームを終了").performTouchInput { longClick(durationMillis = 1_000) }
+        composeTestRule.waitForIdle()
+        assertTrue("ターム終了が長押しで実行されたこと", endTermClicked)
     }
 }
