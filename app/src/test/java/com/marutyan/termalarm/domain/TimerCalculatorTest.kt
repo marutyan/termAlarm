@@ -7,6 +7,20 @@ import org.junit.Test
 
 class TimerCalculatorTest {
 
+    @Test
+    fun `同じ起動の中で記録した基準は、時計の小さな補正があっても同じ起動とみなす`() {
+        // 起動時刻の推定値: 基準は 1_000_000 - 60_000 = 940_000、今は 1_064_000 - 120_000 = 944_000（4秒のずれ）
+        assertTrue(isAnchorFromCurrentBoot(60_000L, 1_000_000L, 120_000L, 1_064_000L))
+    }
+
+    @Test
+    fun `前の起動で記録した基準は同じ起動とみなさない`() {
+        // elapsedRealtimeが基準より小さい
+        assertFalse(isAnchorFromCurrentBoot(3_600_000L, 10_000_000L, 30_000L, 12_000_000L))
+        // elapsedRealtimeは基準を追い越したが、起動時刻の推定値が1時間ずれている
+        assertFalse(isAnchorFromCurrentBoot(60_000L, 1_000_000L, 120_000L, 4_660_000L))
+    }
+
     // --- 残り時間の計算 ---
 
     @Test

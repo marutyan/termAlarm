@@ -128,10 +128,12 @@ class WakeRecordTest {
     }
 
     @Test
-    fun `自動消音しない設定なら最後の回の記録が書かれるまで進行中`() {
+    fun `自動消音しない設定なら最後の回の記録が書かれるまで、終了時刻から24時間を上限に進行中`() {
         val schedule = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60)
 
-        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 23), schedule, todayAt(9, 0).plusDays(1), silenceAfterMinutes = null))
+        assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 23), schedule, todayAt(8, 59).plusDays(1), silenceAfterMinutes = null))
+        // 記録が失われた場合でも、翌日の9:00には集計へ戻す
+        assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 23), schedule, todayAt(9, 0).plusDays(1), silenceAfterMinutes = null))
         // 最後の回（occurrenceIndex 24）が記録されていれば、終了時刻ちょうどから進行中ではない
         assertFalse(isSessionOngoing(sessionOf(lastRecordedIndex = 24), schedule, todayAt(9, 0), silenceAfterMinutes = null))
         assertTrue(isSessionOngoing(sessionOf(lastRecordedIndex = 24), schedule, todayAt(8, 59), silenceAfterMinutes = null))

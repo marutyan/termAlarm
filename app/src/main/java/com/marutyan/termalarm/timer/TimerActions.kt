@@ -10,6 +10,7 @@ import com.marutyan.termalarm.domain.finishTimer
 import com.marutyan.termalarm.domain.hasTickingTimer
 import com.marutyan.termalarm.domain.isDue
 import com.marutyan.termalarm.domain.pauseTimer
+import com.marutyan.termalarm.domain.isAnchorFromCurrentBoot
 import com.marutyan.termalarm.domain.rebaseTimerAfterReboot
 import com.marutyan.termalarm.domain.resetTimer
 import com.marutyan.termalarm.domain.resumeTimer
@@ -124,7 +125,14 @@ object TimerActions {
             val nowElapsed = SystemClock.elapsedRealtime()
             val nowWall = System.currentTimeMillis()
             repo.getAllRunningOnce().map { state ->
-                if (rebooted) repo.update(rebaseTimerAfterReboot(state, nowElapsed, nowWall))
+                // ロック解除の前後で2回届く起動完了のうち、2回目では張り直さない（isAnchorFromCurrentBootの説明を参照）
+                val alreadyRebased = isAnchorFromCurrentBoot(
+                    state.anchorElapsedRealtime,
+                    state.anchorWallClockMillis,
+                    nowElapsed,
+                    nowWall,
+                )
+                if (rebooted && !alreadyRebased) repo.update(rebaseTimerAfterReboot(state, nowElapsed, nowWall))
                 state.id
             }
         }

@@ -98,7 +98,7 @@ fun sessionRangeEndAt(schedule: AlarmSchedule, sessionStart: LocalDate, zone: Zo
  * 最後の回は止めるか自動消音されるまで記録されないため、その間に集計すると最後の回が抜けた結果になってしまう。
  * silenceAfterMinutes（自動消音までの分数）があれば、終了時刻にその分数を足した時刻を進行中の上限とする。
  * 記録が書かれないまま終わった場合（端末の電源が切れていたなど）に、いつまでも進行中のまま残らないようにするため。
- * nullなら自動消音されないので、上限を置かず最後の回の記録が書かれるまで進行中とする。
+ * nullなら自動消音されないが、同じ理由で終了時刻から[ONGOING_LIMIT_WITHOUT_SILENCE_HOURS]時間を上限にする。
  * 終了時刻と回数はいまのタームの設定から求めるため、範囲を後から変えると判定もそれに従う。
  */
 fun isSessionOngoing(
@@ -114,9 +114,17 @@ fun isSessionOngoing(
     // occurrenceIndexは0始まりなので、最後の回はoccurrenceCount - 1
     val lastOccurrenceIndex = occurrenceCount(schedule) - 1
     if (session.rings.any { it.occurrenceIndex >= lastOccurrenceIndex }) return false
-    if (silenceAfterMinutes == null) return true
-    return now.isBefore(rangeEndAt.plusMinutes(silenceAfterMinutes.toLong()))
+    val limitAt = if (silenceAfterMinutes == null) {
+        rangeEndAt.plusHours(ONGOING_LIMIT_WITHOUT_SILENCE_HOURS)
+    } else {
+        rangeEndAt.plusMinutes(silenceAfterMinutes.toLong())
+    }
+    return now.isBefore(limitAt)
 }
+
+// 自動消音しない設定で、最後の回の記録が無いセッションを進行中とみなす上限（範囲の終了時刻からの時間）。
+// 鳴り続けていても1日あれば止められているはずで、それ以上は記録が失われたとみなして集計へ戻す
+private const val ONGOING_LIMIT_WITHOUT_SILENCE_HOURS = 24L
 
 /**
  * 複数セッションについて「起床とみなした回」の平均と「所要分数」の平均を求める。
