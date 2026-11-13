@@ -10,9 +10,12 @@ import com.marutyan.termalarm.notification.runAsync
  * TimerScheduler.setExactAndAllowWhileIdle()の発火先。予約はタイマーごとの完了予定時刻ちょうどに
  * 1回だけ届く。ここで期限が来たタイマーを鳴動中へ移し、音を鳴らすサービスを起こす。
  *
- * 期限の判定をここで行うのは、動作中のタイマーがサービスを持たないため。
- * 純正の時計アプリも同じで、動作中はAlarmManagerの予約だけに任せている。
+ * 動作中はTimerForegroundServiceも見回っているが、端末が深く眠っている間は見回りが遅れる。
+ * 予約で起こされたここでも判定し、完了時刻ちょうどに鳴らす。
  * 複数のタイマーが同時に期限を迎える場合もまとめて処理する。
+ *
+ * ここで持つwakeLockは鳴動中への保存とサービスの起動までを守る。その後、サービスが音を用意するまでは
+ * サービス側が自分でwakeLockを持つ（TimerForegroundService.onStartCommand）。
  */
 class TimerTriggerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

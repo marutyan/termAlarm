@@ -333,6 +333,10 @@ private fun rememberTickingNow(timers: List<TimerState>): Pair<Long, Long> {
     var nowElapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var nowWall by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(timers) {
+        // 一覧が変わった直後に時刻を取り直す。再開や延長では基準時刻が新しくなるため、
+        // 前の秒で取った時刻のまま描くと、次の更新までの間だけ残り時間が1秒多く見える
+        nowElapsed = SystemClock.elapsedRealtime()
+        nowWall = System.currentTimeMillis()
         while (true) {
             delay(millisUntilNextSecondBoundary(timers, SystemClock.elapsedRealtime(), System.currentTimeMillis()))
             nowElapsed = SystemClock.elapsedRealtime()

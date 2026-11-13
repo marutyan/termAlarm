@@ -15,8 +15,8 @@ import com.marutyan.termalarm.domain.rebaseStopwatchAfterReboot
  *
  * アプリを入れ替えるとサービスも通知も消えるため、計測中でも経過が見えなくなる。
  * 再起動と同じ手順で立て直す。
- * alarm/AlarmRescheduleReceiver.ktは書き込み範囲外のため既存のBOOT_COMPLETED受信口には相乗りせず、
- * stopwatch専用の別Receiverとして新設した(timer機能のTimerRescheduleReceiverと同じ方針)。
+ * アラームの受け口(alarm/AlarmRescheduleReceiver)とは別の受け口にして、ストップウォッチの手順を
+ * このパッケージに閉じる(timer機能のTimerRescheduleReceiverと同じ方針)。
  * RUNNING中だった場合だけSystemClock.elapsedRealtime()を現在値へ張り直し
  * (起動直後はelapsedRealtimeが0から数え直されるため)、通知を再開するためフォアグラウンドサービスも起こす。
  */

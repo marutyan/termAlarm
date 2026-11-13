@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -61,10 +62,13 @@ class StopwatchScreenTest {
 
     private fun string(resId: Int) = composeTestRule.activity.getString(resId)
 
+    // 画面を出し、保存された状態を読み終えて操作ボタンが現れるまで待つ。
+    // 読み込みが終わるまでは中身を出さないため、待たずに探すと見つからない
     private fun setScreen() {
         composeTestRule.setContent {
             StopwatchScreen(viewModel = remember { StopwatchViewModel(repository, testAppContext()) })
         }
+        composeTestRule.waitUntilAtLeastOneExists(hasText(string(R.string.stopwatch_reset)), 5_000)
     }
 
     private fun formatMain(millis: Long): Pair<String, String> {
@@ -119,7 +123,7 @@ class StopwatchScreenTest {
         composeTestRule.onNodeWithText(string(R.string.stopwatch_lap)).assertExists()
         composeTestRule.onNodeWithText(string(R.string.stopwatch_start)).assertDoesNotExist()
 
-        // RUNNING中は100msごとに再描画されるため、初期値(.00)の表示がいずれ消えることで動き出したことを確認する
+        // RUNNING中は画面を描くたびに数字が進むため、初期値(.00)の表示がいずれ消えることで動き出したことを確認する
         composeTestRule.waitUntil(2_000) {
             composeTestRule.onAllNodesWithText(".00").fetchSemanticsNodes().isEmpty()
         }

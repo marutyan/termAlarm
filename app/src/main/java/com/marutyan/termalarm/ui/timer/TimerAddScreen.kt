@@ -91,7 +91,7 @@ fun TimerAddScreen(
     var inputDigits by rememberSaveable { mutableStateOf("") }
 
     // 6桁にゼロパディングして時・分・秒を右から2桁ずつ解釈する。
-    val padded = inputDigits.padStart(6, '0')
+    val padded = inputDigits.padStart(TIMER_INPUT_MAX_DIGITS, '0')
     val hours = padded.substring(0, 2).toInt()
     val minutes = padded.substring(2, 4).toInt()
     val seconds = padded.substring(4, 6).toInt()
@@ -158,29 +158,12 @@ fun TimerAddScreen(
             Spacer(modifier = Modifier.height(70.4.dp))
 
             // 4. 数字キー（地のない数字だけの並び、行間隔50dp）
+            // 押したときの入力の変え方はTimerKeypadInput.ktにまとめてある
             TimerKeypad(
-                onDigit = { digit ->
-                    if (inputDigits.length < 6) {
-                        inputDigits = if (inputDigits == "0") digit.toString() else inputDigits + digit
-                    }
-                },
-                onZero = {
-                    if (inputDigits.isNotEmpty() && inputDigits != "0" && inputDigits.length < 6) {
-                        inputDigits += '0'
-                    }
-                },
-                onDoubleZero = {
-                    repeat(2) {
-                        if (inputDigits.isNotEmpty() && inputDigits != "0" && inputDigits.length < 6) {
-                            inputDigits += '0'
-                        }
-                    }
-                },
-                onBackspace = {
-                    if (inputDigits.isNotEmpty()) {
-                        inputDigits = inputDigits.dropLast(1)
-                    }
-                },
+                onDigit = { digit -> inputDigits = appendTimerDigit(inputDigits, digit) },
+                onZero = { inputDigits = appendTimerZero(inputDigits) },
+                onDoubleZero = { inputDigits = appendTimerDoubleZero(inputDigits) },
+                onBackspace = { inputDigits = deleteLastTimerDigit(inputDigits) },
                 onClearAll = { inputDigits = "" },
             )
         }
