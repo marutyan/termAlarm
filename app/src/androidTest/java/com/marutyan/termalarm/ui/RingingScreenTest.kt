@@ -11,6 +11,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.marutyan.termalarm.alarm.RingingContent
+import com.marutyan.termalarm.alarm.showsEndTermCard
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.ui.theme.TermAlarmTheme
 import org.junit.Assert.assertEquals
@@ -164,9 +165,10 @@ class RingingScreenTest {
         assertTrue("ターム終了が長押しで実行されたこと", endTermClicked)
     }
 
-    // 通常アラーム(開始と終了が同じ)では終わらせるタームが無いため、「タームを終了」のカードを出さない
+    // showEndTermにfalseを渡すと「タームを終了」のカードを出さない。
+    // 通常アラームでfalseになることは、判定の関数showsEndTermCardを単体テスト(RingingSessionTest)で確かめる
     @Test
-    fun 通常アラームではタームを終了を出さない() {
+    fun showEndTermがfalseならタームを終了を出さない() {
         val schedule = AlarmSchedule(
             id = 1L,
             startMinutes = 7 * 60,
@@ -191,7 +193,7 @@ class RingingScreenTest {
                         currentOccurrenceIndex = 0,
                         onStop = {},
                         onEndTerm = {},
-                        showEndTerm = !schedule.isSingleAlarm,
+                        showEndTerm = showsEndTermCard(schedule),
                     )
                 }
             }

@@ -16,7 +16,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import com.marutyan.termalarm.alarm.AlarmScheduler
 import com.marutyan.termalarm.alarm.RingingActivity
+import com.marutyan.termalarm.alarm.RingingOccurrence
 import com.marutyan.termalarm.alarm.RingingService
+import com.marutyan.termalarm.alarm.keepsEndTermFlowMark
 import com.marutyan.termalarm.alarm.shouldOpenRingingScreen
 import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.domain.AppSettings
@@ -24,7 +26,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.marutyan.termalarm.timer.TimerActions
 import kotlinx.coroutines.launch
-import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_END_TERM_ID
+import com.marutyan.termalarm.ui.navigation.readEndTermFlowOccurrence
+import com.marutyan.termalarm.ui.navigation.ringingOccurrenceFromSavedState
+import com.marutyan.termalarm.ui.navigation.toSavedState
 import com.marutyan.termalarm.ui.navigation.TermAlarmNavHost
 import com.marutyan.termalarm.ui.skipgame.hasShakeSensor
 import com.marutyan.termalarm.ui.theme.TermAlarmTheme
@@ -35,18 +39,26 @@ import com.marutyan.termalarm.ui.theme.TermAlarmTheme
 class MainActivity : ComponentActivity() {
 
     /**
-     * 鳴動画面の「タームを終了」から始まった、タームを終了する流れ(確認画面とミッション)の対象。流れの外ならnull。
-     * 流れの間にそのタームの鳴動画面を上に開くと、確認画面やミッションが隠れるため、開くのを控える目印にする。
+     * 鳴動画面の「タームを終了」から始まった、タームを終了する流れ(確認画面とミッション)を始めたときに鳴っていた回。
+     * 流れの外、またはその回がもう鳴っていなければnull。
+     * 流れの間にその回の鳴動画面を上に開くと、確認画面やミッションが隠れるため、開くのを控える目印にする。
      * 起動Intentのextraは最初の描画で消されるため、onCreateで読んで回転をまたいで持つ。
      */
-    private var endTermFlowAlarmId: Long? = null
+    private var endTermFlowMark: RingingOccurrence? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        endTermFlowAlarmId = if (savedInstanceState != null) {
-            savedInstanceState.getLong(STATE_END_TERM_FLOW_ALARM_ID, -1L).takeIf { it >= 0 }
+        endTermFlowMark = if (savedInstanceState != null) {
+            savedInstanceState.getLongArray(STATE_END_TERM_FLOW_MARK)?.let(::ringingOccurrenceFromSavedState)
         } else {
-            intent?.getLongExtra(EXTRA_DEEPLINK_END_TERM_ID, -1L)?.takeIf { it >= 0 }
+            readEndTermFlowOccurrence(intent)
+        }
+        // 目印の回が鳴り終わった(止まった、別の回に替わった)時点で目印を消す。アプリが裏にある間も見張り、
+        // 自動消音から翌朝の鳴動まで残って、開いたときに鳴動画面ではなく前夜の確認画面が出ることを防ぐ
+        lifecycleScope.launch {
+            RingingService.currentRinging.collect { status ->
+                if (!keepsEndTermFlowMark(endTermFlowMark, status?.occurrence)) endTermFlowMark = null
+            }
         }
         // ステータスバー/ナビゲーションバーの裏まで描画するエッジツーエッジ表示を有効化
         enableEdgeToEdge()
@@ -80,7 +92,7 @@ class MainActivity : ComponentActivity() {
                     TermAlarmNavHost(
                         repository = repository,
                         hasShakeSensor = hasShakeSensor,
-                        onEndTermFlowFinished = { endTermFlowAlarmId = null },
+                        onEndTermFlowFinished = { endTermFlowMark = null },
                     )
                 }
             }
@@ -98,20 +110,18 @@ class MainActivity : ComponentActivity() {
      * アプリを開く以外に鳴動画面へ入って止める経路が無いため。
      */
     private fun openRingingScreenIfRinging() {
-        val ringing = RingingService.currentRinging.value?.occurrence
-        // 鳴動が止まっていれば、タームを終了する流れの目印も役目を終える
-        if (ringing == null) endTermFlowAlarmId = null
-        if (ringing == null || !shouldOpenRingingScreen(ringing, endTermFlowAlarmId)) return
+        val ringing = RingingService.currentRinging.value?.occurrence ?: return
+        if (!shouldOpenRingingScreen(ringing, endTermFlowMark)) return
         startActivity(RingingActivity.launchIntent(this, ringing))
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        endTermFlowAlarmId?.let { outState.putLong(STATE_END_TERM_FLOW_ALARM_ID, it) }
+        endTermFlowMark?.let { outState.putLongArray(STATE_END_TERM_FLOW_MARK, it.toSavedState()) }
     }
 
     private companion object {
-        // 回転をまたいで、タームを終了する流れの対象を持つための鍵
-        const val STATE_END_TERM_FLOW_ALARM_ID = "end_term_flow_alarm_id"
+        // 回転をまたいで、タームを終了する流れの目印を持つための鍵
+        const val STATE_END_TERM_FLOW_MARK = "end_term_flow_mark"
     }
 }
