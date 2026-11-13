@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -69,6 +70,10 @@ import com.marutyan.termalarm.ui.alarmedit.TermEndIcon
 import com.marutyan.termalarm.ui.theme.TEXT_MIN_SIZE
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.ibmPlexMonoFontFamily
+import com.marutyan.termalarm.ui.common.clockTimePattern
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** 音量の目盛の本数。[VolumeIndicator]の縦棒の数と、[alarmVolumeLevel]の段階の数をそろえる */
@@ -268,6 +273,39 @@ internal fun RingingStopCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * タームを読めなかった回の鳴動画面。問題を出さない回なので、鳴っている時刻と「ストップ」だけを出す。
+ * タームが消されたり読めなかったりしても、空白の画面で止める手段が無くなることを防ぐ。
+ */
+@Composable
+internal fun RingingStopOnlyContent(
+    occurrenceAt: ZonedDateTime,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val timeText = remember(occurrenceAt) {
+        occurrenceAt.format(DateTimeFormatter.ofPattern(clockTimePattern(false), Locale.getDefault()))
+    }
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 62.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = timeText,
+            style = TextStyle(
+                fontFamily = ibmPlexMonoFontFamily(200),
+                fontWeight = FontWeight.W200,
+                fontSize = 86.sp,
+                fontFeatureSettings = "tnum",
+                color = MaterialTheme.colorScheme.onSurface,
+            ),
+        )
+        RingingStopCard(nextOccurrenceText = "", onClick = onStop)
     }
 }
 

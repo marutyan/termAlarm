@@ -130,6 +130,65 @@ data class RingingStatus(
 }
 
 /**
+ * タームを終了させるときに、終わらせるセッションを指す時刻を返す。endSessionはこの時刻が属するセッションを終える。
+ * そのタームが鳴っているなら、いまの時刻ではなく鳴っている回のセッションを指す。二度寝チェックは範囲の外で鳴るため、
+ * いまの時刻を渡すと、日をまたいだ直後のチェックから終了したときに、まだ始まっていない今夜のセッションを飛ばしてしまう。
+ * 鳴っていなければnowを返す。
+ */
+fun termEndSessionTime(
+    schedule: AlarmSchedule,
+    ringing: RingingOccurrence?,
+    now: ZonedDateTime,
+    zone: ZoneId = ZoneId.systemDefault(),
+): ZonedDateTime {
+    if (ringing == null || ringing.alarmId != schedule.id) return now
+    val at = ringing.occurrenceAt(zone)
+    if (!ringing.isWakeCheck) return at
+    // 二度寝チェックの元のセッションの開始時刻。その時刻はそのセッションの開始日に属する
+    return wakeCheckSessionStart(schedule, at)
+        .atTime(LocalTime.of(schedule.startMinutes / 60, schedule.startMinutes % 60))
+        .atZone(zone)
+}
+
+/**
+ * アプリの入口で、鳴っている回の鳴動画面を開くか。
+ * 鳴動画面の「タームを終了」から始まった流れ(確認画面とミッション)の途中なら、そのタームの鳴動画面は開かない。
+ * 開くと確認画面やミッションの上に重なり、終了させられなくなるため。別のタームが鳴っていれば開く。
+ */
+fun shouldOpenRingingScreen(ringing: RingingOccurrence, endTermFlowAlarmId: Long?): Boolean =
+    ringing.alarmId != endTermFlowAlarmId
+
+/** 鳴動画面に何を出すか。タームを読めたかと、問題を出す回かで決まる */
+enum class RingingScreenMode {
+    /** タームを読み込んでいる。まだ何も出さない */
+    LOADING,
+
+    /** タームを読めた。いつもの鳴動画面を出す */
+    NORMAL,
+
+    /** タームを読めず、問題を出さない回。止めるボタンだけを出す */
+    STOP_ONLY,
+
+    /** タームを読めず、問題を出す回か分からない回も含む。ミッションへ直接進め、正解で止めさせる */
+    CHALLENGE_ONLY,
+}
+
+/**
+ * 鳴動画面の出し方を決める。タームが消されたり読めなかったりしても空白にしないため、
+ * 問題を出さない回なら止めるボタン、それ以外ならミッションを出す。
+ * 消されたことを理由に止めると、ミッションを飛ばす抜け道になるため止めない。
+ *
+ * @param loaded タームの読み込みが終わったか(結果がnullでも終わっていればtrue)
+ * @param requiresChallenge サービスが判定した、止めるのに正解が要るか。判定前ならnull
+ */
+fun ringingScreenMode(loaded: Boolean, schedule: AlarmSchedule?, requiresChallenge: Boolean?): RingingScreenMode = when {
+    !loaded -> RingingScreenMode.LOADING
+    schedule != null -> RingingScreenMode.NORMAL
+    requiresChallenge == false -> RingingScreenMode.STOP_ONLY
+    else -> RingingScreenMode.CHALLENGE_ONLY
+}
+
+/**
  * いまどの回が鳴っているかを持ち、鳴動の切り替えと停止の順序を決める。Androidに依存しないので単体テストで確かめられる。
  *
  * 新しい回が鳴り始めるときは、前の回がどのタームでも必ず押し出して返す。押し出された回は放置として記録する。
@@ -171,8 +230,13 @@ class RingingSessionTracker(
     /** サービスを畳んでよいか。鳴っている回も、書き込み中の記録も無いときだけtrue */
     val canFinish: Boolean get() = active == null && pendingRecords == 0
 
-    /** occurrenceを鳴っている回にする。前の回があれば、同じタームでも別のタームでも押し出して返す */
-    fun start(occurrence: RingingOccurrence): Started {
+    /**
+     * occurrenceを鳴っている回にする。前の回があれば、同じタームでも別のタームでも押し出して返す。
+     * いま鳴っている回とまったく同じ回が2度届いたときはnullを返し、何も変えない。
+     * 押し出すと、同じ予定時刻の記録が「放置」と実際の停止の2行になってしまうため。
+     */
+    fun start(occurrence: RingingOccurrence): Started? {
+        if (active?.occurrence == occurrence) return null
         val replaced = active?.occurrence
         val token = ++lastToken
         val status = RingingStatus(occurrence, requiresChallenge = null)
@@ -207,12 +271,19 @@ class RingingSessionTracker(
 
     /**
      * 利用者からの停止要求を受け、受け付けたときだけ鳴っている回を止めて返す。
-     * 鳴っていない、問題を出す回なのに正解ではない、alarmIdを指定したのに別のタームが鳴っている、のいずれかならnullを返す。
+     * 鳴っていない、問題を出す回なのに正解ではない、指定した回と別の回が鳴っている、のいずれかならnullを返す。
      * alarmIdは「このタームが鳴っていれば止める」要求(タームの終了)で、別のタームの鳴動を止めないために渡す。
+     * triggerAtMillisも渡すと、その回のときだけ止める。鳴動画面で正解した直後に別の回へ切り替わっていたとき、
+     * 切り替わった後の回をミッションなしで止めないため。
      */
-    fun stopOnRequest(method: StopMethod?, alarmId: Long? = null): RingingOccurrence? {
+    fun stopOnRequest(
+        method: StopMethod?,
+        alarmId: Long? = null,
+        triggerAtMillis: Long? = null,
+    ): RingingOccurrence? {
         val current = active ?: return null
         if (alarmId != null && current.occurrence.alarmId != alarmId) return null
+        if (triggerAtMillis != null && current.occurrence.triggerAtMillis != triggerAtMillis) return null
         if (!current.status.acceptsStop(method)) return null
         return stop()
     }

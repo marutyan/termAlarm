@@ -1,6 +1,7 @@
 package com.marutyan.termalarm.ui.navigation
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -18,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.marutyan.termalarm.alarm.RingingActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -93,11 +95,15 @@ const val EXTRA_DEEPLINK_END_TERM_ID = "com.marutyan.termalarm.ui.EXTRA_DEEPLINK
 /**
  * アプリ全体の画面遷移を管理するNavHost。
  * 上部に主要画面または個別機能画面を表示し、主要5画面では下部に横並びの帯(TermAlarmBottomBar)を配して画面間を切り替える。
+ *
+ * @param onEndTermFlowFinished タームを終了する流れ(確認画面と、その先のミッション)が、終了・やめる・キャンセルの
+ *   いずれかで終わったときに呼ぶ。流れの間は鳴動画面を上に開かないよう、呼び出し側が抑えているため
  */
 @Composable
 fun TermAlarmNavHost(
     repository: AlarmRepository,
     hasShakeSensor: Boolean,
+    onEndTermFlowFinished: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -197,13 +203,33 @@ fun TermAlarmNavHost(
                         )
                     }
 
+                    // 確認の相手が見つからない(消された、通常アラームなどタームでない)ときは確認を閉じる。
+                    // 鳴動画面の「タームを終了」から来ていれば鳴動は続いているので、止められるよう鳴動画面へ戻す。
+                    // termsは読み込みの前は空のため、見つからないことの判定はDBから直接読んで行う
+                    LaunchedEffect(termEndAlarmId) {
+                        val alarmId = termEndAlarmId ?: return@LaunchedEffect
+                        val target = repository.getById(alarmId)
+                        if (target == null || target.isSingleAlarm) {
+                            termEndAlarmId = null
+                            onEndTermFlowFinished()
+                            RingingActivity.openIfRinging(context, alarmId)
+                        }
+                    }
+
                     termEndAlarmId?.let { alarmId ->
                         val targetSchedule = terms.find { it.id == alarmId }
                         if (targetSchedule != null) {
                             TermEndDialog(
                                 schedule = targetSchedule,
                                 now = ZonedDateTime.now(),
-                                onDismiss = { termEndAlarmId = null },
+                                onDismiss = {
+                                    // ミッションへ進むときもこの後に呼ばれるが、そのときは先にonStartChallengeが
+                                    // termEndAlarmIdを消している。流れはまだ続くので、終わった合図は送らない
+                                    if (termEndAlarmId != null) {
+                                        termEndAlarmId = null
+                                        onEndTermFlowFinished()
+                                    }
+                                },
                                 onStartChallenge = { challengeAlarmId ->
                                     termEndAlarmId = null
                                     navController.navigate("$ROUTE_END_TODAY_GAME/$challengeAlarmId")
@@ -332,7 +358,15 @@ fun TermAlarmNavHost(
                 ) { backStackEntry ->
                     val alarmId = backStackEntry.arguments?.getLong(ARG_ALARM_ID) ?: return@composable
                     val viewModel: SkipGameViewModel = viewModel(factory = SkipGameViewModelFactory(repository, context, alarmId, hasShakeSensor))
-                    SkipGameScreen(viewModel = viewModel, onClose = { navController.popBackStack() })
+                    // 正解して終えたときも、キャンセルや戻るでやめたときもここを通る。
+                    // やめたときは確認画面の「やめる」と同じく、鳴っていれば止められるよう鳴動画面へ戻す
+                    val closeGame = {
+                        if (!viewModel.uiState.isSuccess) RingingActivity.openIfRinging(context, alarmId)
+                        onEndTermFlowFinished()
+                        navController.popBackStack()
+                    }
+                    BackHandler { closeGame() }
+                    SkipGameScreen(viewModel = viewModel, onClose = { closeGame() })
                 }
 
                 // ライセンス情報画面
