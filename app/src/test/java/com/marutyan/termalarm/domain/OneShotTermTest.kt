@@ -112,4 +112,85 @@ class OneShotTermTest {
         // 2026-09-14は月曜。翌週の月曜に鳴る
         assertEquals(at(18, 55).plusDays(7), nextTrigger(weekly, at(19, 30)))
     }
+    // --- 範囲の途中で作った・オンにした一回きりのタームは翌日から鳴らす ---
+
+    @Test
+    fun `開始の直前に作ったら今日から鳴る`() {
+        val created = skipOngoingOneShotSession(oneShot(), at(18, 54).plusSeconds(59))
+        assertNull(created.skippedSessionStart)
+        assertEquals(at(18, 55), nextTrigger(created, at(18, 54).plusSeconds(59)))
+    }
+
+    @Test
+    fun `開始ちょうどに作ったら翌日から鳴る`() {
+        val created = skipOngoingOneShotSession(oneShot(), at(18, 55))
+        assertEquals(at(18, 55).toLocalDate(), created.skippedSessionStart)
+        assertEquals(at(18, 55).plusDays(1), nextTrigger(created, at(18, 55)))
+    }
+
+    @Test
+    fun `範囲の途中で作ったら翌日から鳴り、まだ鳴り終わった扱いにならない`() {
+        val created = skipOngoingOneShotSession(oneShot(), at(19, 0))
+        assertEquals(at(19, 0).toLocalDate(), created.skippedSessionStart)
+        assertEquals(at(18, 55).plusDays(1), nextTrigger(created, at(19, 0)))
+        // 翌日の1回目を止めた時点では、まだその日の回が残っている
+        assertFalse(isOneShotSessionFinished(created, at(18, 55).plusDays(1)))
+    }
+
+    @Test
+    fun `終了ちょうどと終了の後は変えずに翌日から鳴る`() {
+        val atEnd = skipOngoingOneShotSession(oneShot(), at(19, 10))
+        assertNull(atEnd.skippedSessionStart)
+        assertEquals(at(18, 55).plusDays(1), nextTrigger(atEnd, at(19, 10)))
+
+        val afterEnd = skipOngoingOneShotSession(oneShot(), at(19, 30))
+        assertNull(afterEnd.skippedSessionStart)
+        assertEquals(at(18, 55).plusDays(1), nextTrigger(afterEnd, at(19, 30)))
+    }
+
+    @Test
+    fun `日をまたぐ範囲では日付が変わった後の途中でも前日のセッションを飛ばす`() {
+        // 23:00から翌1:00まで30分ごと。2026-09-14(月)の夜に始まるセッション
+        val overnight = oneShot().copy(startMinutes = 23 * 60, endMinutes = 60, startIntervalMinutes = 30, endIntervalMinutes = 30)
+        val monday = at(0, 0).toLocalDate()
+
+        val beforeStart = skipOngoingOneShotSession(overnight, at(22, 59))
+        assertNull(beforeStart.skippedSessionStart)
+
+        val atStart = skipOngoingOneShotSession(overnight, at(23, 0))
+        assertEquals(monday, atStart.skippedSessionStart)
+
+        val afterMidnight = skipOngoingOneShotSession(overnight, at(0, 30).plusDays(1))
+        assertEquals(monday, afterMidnight.skippedSessionStart)
+        assertEquals(at(23, 0).plusDays(1), nextTrigger(afterMidnight, at(0, 30).plusDays(1)))
+
+        val atEnd = skipOngoingOneShotSession(overnight, at(1, 0).plusDays(1))
+        assertNull(atEnd.skippedSessionStart)
+    }
+
+    @Test
+    fun `曜日を指定したタームとオフのタームは範囲の途中でも変えない`() {
+        val weekly = oneShot().copy(repeatDays = setOf(DayOfWeek.MONDAY))
+        assertEquals(weekly, skipOngoingOneShotSession(weekly, at(19, 0)))
+        assertEquals(oneShot(enabled = false), skipOngoingOneShotSession(oneShot(enabled = false), at(19, 0)))
+    }
+
+    @Test
+    fun `新規作成とオフからオンと時刻の変更では翌日からにする`() {
+        val now = at(19, 0)
+        val today = now.toLocalDate()
+        assertEquals(today, withOneShotStartRule(null, oneShot(), now).skippedSessionStart)
+        assertEquals(today, withOneShotStartRule(oneShot(enabled = false), oneShot(), now).skippedSessionStart)
+        val moved = oneShot().copy(endMinutes = 19 * 60 + 20)
+        assertEquals(today, withOneShotStartRule(oneShot(), moved, now).skippedSessionStart)
+    }
+
+    @Test
+    fun `オンのまま時刻以外を変えた保存では鳴っている今日の分を止めない`() {
+        val now = at(19, 0)
+        val relabeled = oneShot().copy(label = "朝")
+        assertEquals(relabeled, withOneShotStartRule(oneShot(), relabeled, now))
+        val reInterval = oneShot().copy(startIntervalMinutes = 3, endIntervalMinutes = 3)
+        assertNull(withOneShotStartRule(oneShot(), reInterval, now).skippedSessionStart)
+    }
 }

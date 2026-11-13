@@ -32,6 +32,10 @@ class AlarmTriggerReceiver : BroadcastReceiver() {
         // 二度寝チェックは通常の鳴動と同じ流れで鳴らす。止めたときに
         // もう一度チェックを入れないよう、目印だけ持たせて渡す
         val isWakeCheck = intent.action == ACTION_WAKE_CHECK
+        // 鳴った二度寝チェックは、再起動の後に戻す対象から外す
+        if (isWakeCheck) {
+            runAsync { AlarmScheduler.onWakeCheckFired(appContext, id) }
+        }
 
         val triggerAtMillis = intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, System.currentTimeMillis())
 

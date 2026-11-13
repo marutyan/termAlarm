@@ -83,4 +83,25 @@ class WakeCheckTest {
         assertTrue(shouldPerformWakeCheck(weekly, at(8, 0)))
         assertEquals(0, remainingOccurrenceCount(weekly, at(8, 0)))
     }
+    @Test
+    fun `保存した確認の時刻がまだ来ていなければ再起動の後に戻す`() {
+        val now = at(8, 3)
+        val pending = at(8, 5).toInstant().toEpochMilli()
+        assertTrue(shouldRestoreWakeCheck(pending, now))
+    }
+
+    @Test
+    fun `保存した確認の時刻を過ぎていれば戻さない`() {
+        // 電源が切れていた間に過ぎた確認を後から鳴らすと、起きている利用者を驚かせる
+        val now = at(8, 10)
+        val pending = at(8, 5).toInstant().toEpochMilli()
+        assertFalse(shouldRestoreWakeCheck(pending, now))
+    }
+
+    @Test
+    fun `保存した確認の時刻ちょうどは過ぎた扱いで戻さない`() {
+        val pending = at(8, 5).toInstant().toEpochMilli()
+        assertFalse(shouldRestoreWakeCheck(pending, at(8, 5)))
+        assertTrue(shouldRestoreWakeCheck(pending, at(8, 5).minusNanos(1_000_000)))
+    }
 }

@@ -159,6 +159,40 @@ fun scheduleAfterSessionEnd(schedule: AlarmSchedule, at: ZonedDateTime, now: Zon
 }
 
 /**
+ * 曜日を指定していないターム（一回きり）が範囲の途中なら、進行中のセッションを飛ばして翌日から鳴らす。
+ *
+ * 一回きりのタームは、そのセッションが鳴り終わると自分でオフになる。範囲の途中で作ったりオンにしたりして
+ * その日の残りの回から鳴らし始めると、数回だけ鳴って範囲の終わりでオフになり、本当に鳴らしたかった翌朝は鳴らない。
+ * そのため、nowが属するセッションの開始時刻以上・終了時刻未満なら、そのセッションをskippedSessionStartに入れる。
+ * 開始ちょうどは最初の回をもう過ぎた扱いで飛ばす（[nextTrigger]は同時刻を含めないため、その回は鳴らない）。
+ * 終了ちょうど以降は今日の回が残っていないので変えない。開始と終了が同じタームは途中が無いので変えない。
+ * 曜日を指定したタームとオフのタームは変えない。
+ */
+fun skipOngoingOneShotSession(schedule: AlarmSchedule, now: ZonedDateTime): AlarmSchedule {
+    if (!schedule.enabled || schedule.repeatDays.isNotEmpty()) return schedule
+    val sessionStart = sessionStartDate(schedule, now)
+    val startLocal = LocalDateTime.of(sessionStart, LocalTime.MIDNIGHT).plusMinutes(schedule.startMinutes.toLong())
+    val startAt = startLocal.atZone(now.zone)
+    val endAt = startLocal.plusMinutes(sessionSpanMinutes(schedule).toLong()).atZone(now.zone)
+    val ongoing = !now.isBefore(startAt) && now.isBefore(endAt)
+    return if (ongoing) schedule.copy(skippedSessionStart = sessionStart) else schedule
+}
+
+/**
+ * 保存しようとしているタームに、一回きりのタームを翌日から鳴らす規則（[skipOngoingOneShotSession]）を当てる。
+ * beforeは保存済みの内容で、新規作成ならnull。
+ * 当てるのは、新規作成・オフからオンへの切り替え・開始か終了の時刻を変えた保存だけにする。
+ * すでにオンのタームの他の項目だけを変えた保存に当てると、鳴っている最中のタームを止めてしまう。
+ */
+fun withOneShotStartRule(before: AlarmSchedule?, edited: AlarmSchedule, now: ZonedDateTime): AlarmSchedule {
+    val startsAnew = before == null ||
+        (!before.enabled && edited.enabled) ||
+        before.startMinutes != edited.startMinutes ||
+        before.endMinutes != edited.endMinutes
+    return if (startsAnew) skipOngoingOneShotSession(edited, now) else edited
+}
+
+/**
  * atで鳴っている回より後に残っている、そのセッション内の鳴動回数（現在鳴っている回は含めない）。
  * 例: 7:00〜9:00・5分間隔（全25回）で7:05（2回目）が鳴っている場合、7:10〜9:00の23回を返す。
  * 鳴動画面の「あと23回」表示と、「今日はもう止める」でキャンセルする対象回数に使う
@@ -335,6 +369,14 @@ fun wakeCheckTime(schedule: AlarmSchedule, lastDismissedAt: ZonedDateTime, wakeC
     if (!schedule.wakeCheck) return null
     return lastDismissedAt.plusMinutes(wakeCheckMinutes.toLong())
 }
+
+/**
+ * 保存しておいた二度寝チェックの予約時刻（epoch milli）を、全予約の入れ直しで戻すかを返す。
+ * まだ来ていなければ戻し、今以前なら戻さずに捨てる。再起動で電源が切れていた間に過ぎた確認を
+ * 後から鳴らすと、もう起きている利用者を驚かせるため。
+ */
+fun shouldRestoreWakeCheck(pendingAtMillis: Long, now: ZonedDateTime): Boolean =
+    pendingAtMillis > now.toInstant().toEpochMilli()
 
 /**
  * そのセッションにおいて起床確認を行うべきかを判定する。

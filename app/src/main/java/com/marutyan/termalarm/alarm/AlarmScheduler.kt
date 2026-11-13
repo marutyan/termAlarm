@@ -13,10 +13,13 @@ import com.marutyan.termalarm.domain.isOneShotSessionFinished
 import com.marutyan.termalarm.domain.nextTriggerAfterFiring
 import com.marutyan.termalarm.domain.remainingOccurrenceCount
 import com.marutyan.termalarm.domain.shouldPerformWakeCheck
+import com.marutyan.termalarm.domain.shouldRestoreWakeCheck
+import com.marutyan.termalarm.domain.withOneShotStartRule
 import com.marutyan.termalarm.domain.wakeCheckTime
 import com.marutyan.termalarm.domain.nextTrigger
 import kotlinx.coroutines.flow.first
 import java.time.Duration
+import java.time.Instant
 import java.time.ZonedDateTime
 
 /**
@@ -87,42 +90,78 @@ object AlarmScheduler {
         registerAlarmClock(context, id, AlarmReservation.RINGING, next)
     }
 
-    // 全アラームの予約を再計算して登録し直す。BOOT_COMPLETED等のブロードキャスト契機で使う
+    /**
+     * 全アラームの予約を再計算して登録し直す。再起動・時刻の変更・アプリの起動・権限の許可などを契機に使う。
+     *
+     * 二度寝チェックは、予約したときに保存した時刻（pendingWakeCheckAt）から戻す。
+     * その時刻がまだ来ていなければ予約し直し、過ぎていれば鳴らさずに保存した時刻を消す。
+     * 再起動で電源が切れていた間に過ぎた確認を後から鳴らすと、もう起きている利用者を驚かせるため。
+     */
     suspend fun rescheduleAll(context: Context) {
+        val now = ZonedDateTime.now()
         // 1件で失敗しても残りを止めない。1つの取りこぼしで他のアラームまで
         // 鳴らなくなる方が被害が大きい。ただし原因を追えるよう記録は残す
         repository(context).observeAll().first().forEach { schedule ->
-            runCatching { scheduleNextOccurrence(context, schedule) }
-                .onFailure { Log.e(LOG_TAG, "予約の入れ直しに失敗した id=${schedule.id}", it) }
+            runCatching {
+                scheduleNextOccurrence(context, schedule)
+                restorePendingWakeCheck(context, schedule, now)
+            }.onFailure { Log.e(LOG_TAG, "予約の入れ直しに失敗した id=${schedule.id}", it) }
         }
+    }
+
+    // 保存しておいた二度寝チェックの予約を、まだ来ていなければ入れ直し、過ぎていれば捨てる
+    private suspend fun restorePendingWakeCheck(context: Context, schedule: AlarmSchedule, now: ZonedDateTime) {
+        val atMillis = schedule.pendingWakeCheckAt ?: return
+        if (shouldRestoreWakeCheck(atMillis, now)) {
+            registerWakeCheck(context, schedule.id, ZonedDateTime.ofInstant(Instant.ofEpochMilli(atMillis), now.zone))
+        } else {
+            cancelReservations(context, schedule.id, setOf(AlarmReservation.WAKE_CHECK))
+        }
+    }
+
+    /**
+     * 二度寝チェックが鳴ったときに呼ぶ。予約はもう使われたので、再起動の後に戻す元の時刻を消す。
+     * 消さないと、再起動のたびに過ぎた時刻として判定され続ける。
+     */
+    suspend fun onWakeCheckFired(context: Context, id: Long) {
+        repository(context).setPendingWakeCheck(id, null)
     }
 
     /**
      * 指定idの予約をすべて取り消す。鳴動・事前通知・二度寝チェックの予約と、掲示中の事前通知を片付ける。
      * 利用者がオフにしたとき、削除したときに使う。切ったのに後から確認が鳴ると驚かせるため、
-     * 二度寝チェックもここで消す。
+     * 二度寝チェックとその保存した時刻もここで消す。
      */
-    fun cancel(context: Context, id: Long) {
+    suspend fun cancel(context: Context, id: Long) {
         cancelReservations(context, id, AlarmReservation.entries)
     }
 
     /**
      * 有効・無効を切り替え、予約もそれに合わせる。
      * 保存だけだと、オンにしても鳴らず、オフにしても鳴り続ける。
+     * オンにするときは、一回きりのタームが範囲の途中なら翌日から鳴らす（[withOneShotStartRule]）。
      */
     suspend fun setEnabled(context: Context, id: Long, enabled: Boolean) {
-        repository(context).setEnabled(id, enabled)
+        val repo = repository(context)
+        val before = repo.getById(id)
+        if (enabled && before != null) {
+            repo.update(withOneShotStartRule(before, before.copy(enabled = true), ZonedDateTime.now()))
+        } else {
+            repo.setEnabled(id, enabled)
+        }
         if (enabled) reschedule(context, id) else cancel(context, id)
     }
 
     /**
      * タームの内容を保存し、予約もそれに合わせる。
      * 時刻・間隔・曜日のどれが変わっても、次に鳴る回は変わりうる。
+     * オンにした保存と時刻を変えた保存では、一回きりのタームが範囲の途中なら翌日から鳴らす（[withOneShotStartRule]）。
      */
     suspend fun updateSchedule(context: Context, schedule: AlarmSchedule) {
         val repo = repository(context)
-        val wasEnabled = repo.getById(schedule.id)?.enabled == true
-        repo.update(schedule)
+        val before = repo.getById(schedule.id)
+        val wasEnabled = before?.enabled == true
+        repo.update(withOneShotStartRule(before, schedule, ZonedDateTime.now()))
         when {
             schedule.enabled -> reschedule(context, schedule.id)
             // 保存でオンからオフにした。利用者が切ったので二度寝チェックも片付ける
@@ -134,19 +173,23 @@ object AlarmScheduler {
 
     /**
      * タームを新しく登録し、予約も入れる。登録したidを返す。
+     * 一回きりのタームを範囲の途中で作ったときは、翌日から鳴らす（[withOneShotStartRule]）。
      */
     suspend fun addSchedule(context: Context, schedule: AlarmSchedule): Long {
-        val id = repository(context).add(schedule)
+        val id = repository(context).add(withOneShotStartRule(null, schedule, ZonedDateTime.now()))
         reschedule(context, id)
         return id
     }
 
     /**
-     * タームを削除し、予約も取り消す。
+     * 予約・事前通知・二度寝チェックとその保存した時刻を取り消してから、タームを削除する。
+     * 先に行を消すと、二度寝チェックの時刻を消す書き込みの宛先が無くなる。
      */
-    suspend fun deleteSchedule(context: Context, schedule: AlarmSchedule) {
-        repository(context).delete(schedule)
-        cancel(context, schedule.id)
+    suspend fun deleteSchedule(context: Context, id: Long) {
+        cancel(context, id)
+        val repo = repository(context)
+        val schedule = repo.getById(id) ?: return
+        repo.delete(schedule)
     }
 
     /**
@@ -188,8 +231,16 @@ object AlarmScheduler {
         if (remainingOccurrenceCount(schedule, occurrenceAt) > 0) return
         val minutes = Repositories.settings(context).observe().first().wakeCheckMinutes
         val at = wakeCheckTime(schedule, ZonedDateTime.now(), minutes) ?: return
-        // 鳴らす予約なので、通常の鳴動と同じく確実な方法で登録する
-        registerAlarmClock(context, schedule.id, AlarmReservation.WAKE_CHECK, at)
+        registerWakeCheck(context, schedule.id, at)
+    }
+
+    /**
+     * 二度寝チェックを予約し、再起動の後に戻せるよう時刻を保存する。
+     * 鳴らす予約なので、通常の鳴動と同じく確実な方法で登録する。予約できなかったときは時刻を残さない。
+     */
+    private suspend fun registerWakeCheck(context: Context, id: Long, at: ZonedDateTime) {
+        val registered = registerAlarmClock(context, id, AlarmReservation.WAKE_CHECK, at)
+        repository(context).setPendingWakeCheck(id, if (registered) at.toInstant().toEpochMilli() else null)
     }
 
     /**
@@ -221,7 +272,7 @@ object AlarmScheduler {
         scheduleNextOccurrence(context, ended)
     }
 
-    private fun scheduleNextOccurrence(context: Context, schedule: AlarmSchedule) {
+    private suspend fun scheduleNextOccurrence(context: Context, schedule: AlarmSchedule) {
         val now = ZonedDateTime.now()
 
         val next = nextTrigger(schedule, now)
@@ -285,12 +336,14 @@ object AlarmScheduler {
     }
 
     /**
-     * 指定した種類の予約を取り消す。事前通知の予約を消すときは、掲示中の事前通知も一緒に消す。
-     * 予約だけ消すと、もう鳴らない時刻を通知欄で知らせ続けてしまう。
+     * 指定した種類の予約を取り消す。予約だけを消して残りを放っておかないよう、付随するものもここで片付ける。
+     * 事前通知の予約を消すときは掲示中の事前通知も消す。残すと、もう鳴らない時刻を通知欄で知らせ続ける。
+     * 二度寝チェックを消すときは保存した時刻も消す。残すと、再起動の後に取り消したはずの確認が戻る。
      */
-    private fun cancelReservations(context: Context, id: Long, reservations: Collection<AlarmReservation>) {
+    private suspend fun cancelReservations(context: Context, id: Long, reservations: Collection<AlarmReservation>) {
         reservations.forEach { alarmManager(context).cancel(pendingIntent(context, id, it)) }
         if (AlarmReservation.UPCOMING in reservations) AlarmNotifications.cancelUpcoming(context, id)
+        if (AlarmReservation.WAKE_CHECK in reservations) repository(context).setPendingWakeCheck(id, null)
     }
 
     private fun alarmManager(context: Context): AlarmManager =
