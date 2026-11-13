@@ -5,15 +5,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.marutyan.termalarm.data.SettingsRepository
 import com.marutyan.termalarm.domain.AppSettings
+import com.marutyan.termalarm.domain.AppTheme
+import com.marutyan.termalarm.domain.GameType
+import com.marutyan.termalarm.domain.canToggleGame
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * 設定画面の状態を持つViewModel。設定は読み書きの単位が細かいため、変更は
- * 「今のsettings.valueをcopyして丸ごと保存し直す」方式に統一し、項目ごとの保存処理を増やさない。
- * (時計タブ側と同じ設定を二重に持たないため)。
+ * 設定画面の状態を持つViewModel。変更はすべて[SettingsRepository.update]へ「どう変えるか」だけを渡し、
+ * 保存されている値を読み直してから書き換える。表示用の[settings]（読み込み前は既定値）を元に保存しないため、
+ * 続けて操作したときや読み込みの前に操作したときに、ほかの項目を消さない。
  */
 class SettingsViewModel(
     private val repository: SettingsRepository,
@@ -22,8 +25,9 @@ class SettingsViewModel(
     val settings: StateFlow<AppSettings> = repository.observe()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
+    // 保存されている値にtransformを当てて保存する。項目ごとの保存処理を増やさないため、変更はすべてここを通す
     private fun update(transform: (AppSettings) -> AppSettings) {
-        viewModelScope.launch { repository.update(transform(settings.value)) }
+        viewModelScope.launch { repository.update(transform) }
     }
 
     fun setAlarmSoundUri(uri: String?) = update { it.copy(alarmSoundUri = uri) }
@@ -37,33 +41,21 @@ class SettingsViewModel(
      * アプリ全体の配色テーマを更新する。
      * NAVY / LIGHT / BLACK / DYNAMICの指定値をDBに保存するために用いる。
      */
-    fun setTheme(theme: com.marutyan.termalarm.domain.AppTheme) = update { it.copy(theme = theme) }
-
-    /**
-     * 出題を有効にするミニゲームの集合を更新する。
-     * 1つ以上のゲームが選択されている場合のみ保存を反映する。
-     */
-    fun setEnabledGames(games: Set<com.marutyan.termalarm.domain.GameType>) {
-        if (games.isNotEmpty()) {
-            update { it.copy(enabledGames = games) }
-        }
-    }
+    fun setTheme(theme: AppTheme) = update { it.copy(theme = theme) }
 
     /**
      * 指定されたミニゲームの有効/無効を切り替える。
-     * 選択数が1つの状態で最後の1つを解除しようとした場合は変更を拒否し、常に1つ以上が選ばれた状態を維持する。
+     * この端末で出題できる種類が0になる外し方は[canToggleGame]が拒み、そのときは何も変えない。
+     * 判定は保存されている最新の値に対して行う。
      */
-    fun toggleGame(game: com.marutyan.termalarm.domain.GameType) {
-        val current = settings.value.enabledGames
-        if (game in current) {
-            if (current.size > 1) {
-                update { it.copy(enabledGames = current - game) }
-            }
-        } else {
-            update { it.copy(enabledGames = current + game) }
+    fun toggleGame(game: GameType, hasAccelerometer: Boolean) = update { current ->
+        val enabled = current.enabledGames
+        when {
+            !canToggleGame(enabled, game, hasAccelerometer) -> current
+            game in enabled -> current.copy(enabledGames = enabled - game)
+            else -> current.copy(enabledGames = enabled + game)
         }
     }
-
 }
 
 // 依存注入フレームワークを使わないための手作りファクトリ

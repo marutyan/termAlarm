@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,10 +41,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -118,7 +122,11 @@ fun SkipGameScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                // 音量目盛を先に測り、残りの幅に時刻を収める。文字を大きくしても目盛が押し出されない
+                Column(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
                     // 「4回目 / 25回」またはターム終了見出し
                     val topLabelText = if (uiState.isTermEnd) {
                         stringResource(R.string.ringing_skip_today)
@@ -139,7 +147,7 @@ fun SkipGameScreen(
                         ),
                     )
 
-                    // 鳴っている時刻 (86sp, W200, 等幅数字)
+                    // 鳴っている時刻 (86sp, W200, 等幅数字)。大きい文字の設定で幅が足りないときだけ縮めて1行に収める
                     Text(
                         text = uiState.occurrenceTimeString.ifEmpty { "00:00" },
                         style = TextStyle(
@@ -151,6 +159,13 @@ fun SkipGameScreen(
                             fontFeatureSettings = "tnum",
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = 40.sp,
+                            maxFontSize = 86.sp,
+                            stepSize = 1.sp,
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
                     )
 
                     // 範囲と間隔 (13sp, 薄い文字)
@@ -233,10 +248,14 @@ fun SkipGameScreen(
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             } else {
-                GameDispatcher(
-                    question = currentQuestion,
-                    onSubmit = viewModel::submitAnswer,
-                )
+                // 出題ごとの番号で包み、同じ値の問題が続いても回数や入力途中の値、センサーの登録を作り直す
+                key(uiState.questionId) {
+                    GameDispatcher(
+                        question = currentQuestion,
+                        onSubmit = viewModel::submitAnswer,
+                        onAccelerometerUnavailable = viewModel::onAccelerometerUnavailable,
+                    )
+                }
             }
 
             // 中央のスペーサー（文字拡大時にも最小32dpの間隔を保ち、通常時は案内バーを画面下端へ押し出す）
@@ -268,6 +287,7 @@ fun SkipGameScreen(
 private fun GameDispatcher(
     question: GameQuestion,
     onSubmit: (String) -> Unit,
+    onAccelerometerUnavailable: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxWidth()) {
@@ -280,8 +300,8 @@ private fun GameDispatcher(
             is GameQuestion.MemoryPairs -> MemoryPairsGameContent(question, onSubmit)
             is GameQuestion.CountShapes -> CountShapesGameContent(question, onSubmit)
             is GameQuestion.ColorWord -> ColorWordGameContent(question, onSubmit)
-            is GameQuestion.ShakeDevice -> ShakeDeviceGameContent(question, onSubmit)
-            is GameQuestion.Walk -> WalkGameContent(question, onSubmit)
+            is GameQuestion.ShakeDevice -> ShakeDeviceGameContent(question, onSubmit, onAccelerometerUnavailable)
+            is GameQuestion.Walk -> WalkGameContent(question, onSubmit, onAccelerometerUnavailable)
         }
     }
 }
@@ -330,6 +350,7 @@ private fun ChallengeBottomBar(
             if (showCancel) {
                 Box(
                     modifier = Modifier
+                        .expandTouchTarget(MIN_TOUCH_TARGET)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -349,6 +370,31 @@ private fun ChallengeBottomBar(
                 }
             }
         }
+    }
+}
+
+// 押す場所の最小の大きさ。案内バーの「やめる」は文字だけのボタンで、見た目の高さは約30dpしかない
+private val MIN_TOUCH_TARGET = 44.dp
+
+/**
+ * 見た目の大きさと周りの配置を変えずに、押せる範囲だけを縦横minSizeまで広げる。
+ * 中身はminSize以上で測って中央をそろえて置き、親にはもとの大きさを報告する。
+ * 広げた分は上下左右へはみ出すが、クリップしていない親の中では押せる。
+ */
+private fun Modifier.expandTouchTarget(minSize: Dp): Modifier = layout { measurable, constraints ->
+    val minPx = minSize.roundToPx()
+    // もとの大きさは中身の固有の大きさで求める。広げて測った後では分からないため先に取る
+    val naturalWidth = measurable.maxIntrinsicWidth(constraints.maxHeight).coerceIn(constraints.minWidth, constraints.maxWidth)
+    val naturalHeight = measurable.minIntrinsicHeight(naturalWidth).coerceIn(constraints.minHeight, constraints.maxHeight)
+    val placeable = measurable.measure(
+        constraints.copy(
+            minWidth = maxOf(naturalWidth, minPx).coerceAtMost(constraints.maxWidth),
+            minHeight = maxOf(naturalHeight, minPx),
+            maxHeight = maxOf(constraints.maxHeight, minPx),
+        ),
+    )
+    layout(naturalWidth, naturalHeight) {
+        placeable.place((naturalWidth - placeable.width) / 2, (naturalHeight - placeable.height) / 2)
     }
 }
 

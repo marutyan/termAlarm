@@ -1,5 +1,6 @@
 package com.marutyan.termalarm.domain
 
+import java.text.Normalizer
 import kotlin.random.Random
 
 // 書き写しゲームで使う文字種。紛らわしい0/Oや1/lは避けず単純に全大文字英数字とする（難易度調整はしない、docs/SPEC.md）
@@ -65,13 +66,40 @@ enum class GameType {
 enum class ShapeKind { CIRCLE, SQUARE, TRIANGLE, STAR }
 
 /**
- * 1問分のデータ。種類ごとに画面表示へ必要な情報だけを持ち、正誤判定は共通のcorrectAnswerとjudge()で行う。
- * UI（担当D）はtypeを見て対応する画面を出し、ユーザーの回答をjudge()へ渡す。
+ * 加速度センサーが無いと出題できない種類。
+ * 設定画面の「最後の1つは外せない」判定と、出題する種類の絞り込みの両方がこの集合を使う。
+ */
+val ACCELEROMETER_GAME_TYPES: Set<GameType> = setOf(GameType.SHAKE_DEVICE, GameType.WALK)
+
+/**
+ * 有効にした種類のうち、この端末で実際に出題できる種類を返す。
+ * 加速度センサーが無い（または使えない）端末では、振ると歩くを除く。
+ */
+fun playableGameTypes(enabled: Set<GameType>, hasAccelerometer: Boolean): Set<GameType> =
+    if (hasAccelerometer) enabled else enabled - ACCELEROMETER_GAME_TYPES
+
+/**
+ * 設定画面でgameの有効・無効を切り替えてよいかを返す。
+ * 外した結果、この端末で出題できる種類が0になる操作だけを拒む。
+ * センサーが無い端末では、出題できない種類は切り替えの対象にしない。
+ */
+fun canToggleGame(enabled: Set<GameType>, game: GameType, hasAccelerometer: Boolean): Boolean {
+    if (!hasAccelerometer && game in ACCELEROMETER_GAME_TYPES) return false
+    if (game !in enabled) return true
+    return playableGameTypes(enabled - game, hasAccelerometer).isNotEmpty()
+}
+
+/**
+ * 1問分のデータ。種類ごとに画面表示へ必要な情報だけを持ち、正誤判定は共通のcorrectAnswerとjudgeGameAnswer()で行う。
+ * 画面はtypeを見て対応するゲームを出し、ユーザーの回答をjudgeGameAnswer()へ渡す。
+ *
+ * 同じ種類の問題はdata classの比較で等しくなることがある（振るや歩くは毎回同じ値になる）。
+ * 画面の状態を出題ごとに作り直すときは、問題の値ではなく出題ごとの番号で区別する。
  */
 sealed class GameQuestion(val type: GameType) {
     abstract val correctAnswer: String
 
-    // 2桁の足し算・引き算。promptに演算式を持たせ、correctAnswerは計算結果の文字列
+    // 2桁の足し算・引き算。left、right、isAdditionで式を表し、correctAnswerは計算結果の文字列
     data class Arithmetic(
         val left: Int,
         val right: Int,
@@ -130,12 +158,15 @@ sealed class GameQuestion(val type: GameType) {
 
     /**
      * 3×4の12枚（6種類の絵柄各2枚）から全ペアをそろえさせる神経衰弱の問題データ。
-     * 0〜5の絵柄の並びを保持し、全ペアをそろえたことを示す文字列"6"を正解として判定に用いる。
+     * 0〜5の絵柄の並びを保持し、全ペアをそろえたことを示すペア数の文字列（"6"）を正解として判定に用いる。
      */
     data class MemoryPairs(
         val cards: List<Int>,
         override val correctAnswer: String,
-    ) : GameQuestion(GameType.MEMORY_PAIRS)
+    ) : GameQuestion(GameType.MEMORY_PAIRS) {
+        /** そろえるペアの数。1種類の絵柄は2枚ずつ入る。 */
+        val pairCount: Int get() = cards.size / 2
+    }
 
     /**
      * 端末を持って規定の歩数だけ歩かせる問題データ。
@@ -166,11 +197,9 @@ private fun generateSequentialTap(random: Random): GameQuestion.SequentialTap {
     return GameQuestion.SequentialTap(shuffled, numbers.joinToString(","))
 }
 
-// ランダムな英数字8文字の書き写し問題を作る
-private fun generateTranscribe(random: Random): GameQuestion.Transcribe {
-    val text = (1..TRANSCRIBE_LENGTH).map { TRANSCRIBE_CHARSET[random.nextInt(TRANSCRIBE_CHARSET.length)] }.joinToString("")
-    return GameQuestion.Transcribe(text)
-}
+// 書き写しと鏡文字で出す、ランダムな英数字8文字を作る
+private fun randomAlphanumeric(random: Random): String =
+    (1..TRANSCRIBE_LENGTH).map { TRANSCRIBE_CHARSET[random.nextInt(TRANSCRIBE_CHARSET.length)] }.joinToString("")
 
 // 端末を振るゲームの問題を作る（回数は固定）
 private fun generateShakeDevice(): GameQuestion.ShakeDevice = GameQuestion.ShakeDevice(SHAKE_REQUIRED_COUNT)
@@ -196,15 +225,6 @@ private fun generateColorWord(random: Random): GameQuestion.ColorWord {
         choices = colors.map { it.label },
         correctAnswer = displayColor.label,
     )
-}
-
-/**
- * 左右反転表示用の英数字8文字による鏡文字ゲームの問題を生成する。
- * 表示用の文字列を作成し、正解もその文字列自身とした問題データを返す。
- */
-private fun generateMirrorText(random: Random): GameQuestion.MirrorText {
-    val text = (1..TRANSCRIBE_LENGTH).map { TRANSCRIBE_CHARSET[random.nextInt(TRANSCRIBE_CHARSET.length)] }.joinToString("")
-    return GameQuestion.MirrorText(text)
 }
 
 /**
@@ -242,11 +262,11 @@ fun generateGameQuestion(random: Random, allowedTypes: Set<GameType>): GameQuest
     return when (candidates[random.nextInt(candidates.size)]) {
         GameType.ARITHMETIC -> generateArithmetic(random)
         GameType.SEQUENTIAL_TAP -> generateSequentialTap(random)
-        GameType.TRANSCRIBE -> generateTranscribe(random)
+        GameType.TRANSCRIBE -> GameQuestion.Transcribe(randomAlphanumeric(random))
         GameType.SHAKE_DEVICE -> generateShakeDevice()
         GameType.COUNT_SHAPES -> generateCountShapes(random)
         GameType.COLOR_WORD -> generateColorWord(random)
-        GameType.MIRROR_TEXT -> generateMirrorText(random)
+        GameType.MIRROR_TEXT -> GameQuestion.MirrorText(randomAlphanumeric(random))
         GameType.SEQUENCE_RECALL -> generateSequenceRecall(random)
         GameType.MEMORY_PAIRS -> generateMemoryPairs(random)
         GameType.WALK -> generateWalk()
@@ -258,4 +278,12 @@ fun generateGameQuestion(random: Random, allowedTypes: Set<GameType>): GameQuest
  * 「順にタップ」はユーザーがタップした順序をcorrectAnswerと同じ形式（カンマ区切り）に整形して渡す前提。
  */
 fun judgeGameAnswer(question: GameQuestion, answer: String): Boolean =
-    answer.trim() == question.correctAnswer.trim()
+    normalizeAnswer(answer) == normalizeAnswer(question.correctAnswer)
+
+/**
+ * 比較の前に回答の表記ゆれをそろえる。
+ * 日本語入力のまま全角で「ＡＢ１２」と打っても、半角の「AB12」と同じに扱うため、NFKCで半角へ寄せて大文字にする。
+ * 正解の文字列は英大文字、数字、カンマ、色の名前だけなので、この変換で別の答えと重なることはない。
+ */
+private fun normalizeAnswer(text: String): String =
+    Normalizer.normalize(text, Normalizer.Form.NFKC).trim().uppercase()

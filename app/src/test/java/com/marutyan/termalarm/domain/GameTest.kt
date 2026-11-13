@@ -42,7 +42,7 @@ class GameTest {
         assertEquals(8, q.text.length)
 
         assertTrue(judgeGameAnswer(q, q.text))
-        assertFalse(judgeGameAnswer(q, q.text.lowercase()))
+        assertFalse(judgeGameAnswer(q, "DIFFERENT"))
     }
 
     @Test
@@ -93,8 +93,64 @@ class GameTest {
         assertEquals(q.text, q.correctAnswer)
 
         assertTrue(judgeGameAnswer(q, q.text))
-        assertFalse(judgeGameAnswer(q, q.text.lowercase()))
         assertFalse(judgeGameAnswer(q, "DIFFERENT"))
+    }
+
+    // 日本語入力のまま打つと全角の英数字が入る。見た目どおりに打てていれば正解にする
+    @Test
+    fun `書き写しと鏡文字は全角や小文字で入力しても同じ文字なら正解になる`() {
+        val transcribe = GameQuestion.Transcribe("AB12CD34")
+        val mirror = GameQuestion.MirrorText("XY9Z0W7Q")
+
+        assertTrue(judgeGameAnswer(transcribe, "ＡＢ１２ＣＤ３４"))
+        assertTrue(judgeGameAnswer(transcribe, "ab12cd34"))
+        assertTrue(judgeGameAnswer(transcribe, "ａｂ１２ｃｄ３４"))
+        assertTrue(judgeGameAnswer(mirror, "ＸＹ９Ｚ０Ｗ７Ｑ"))
+        // 全角でも違う文字なら不正解のまま
+        assertFalse(judgeGameAnswer(transcribe, "ＡＢ１２ＣＤ３５"))
+        assertFalse(judgeGameAnswer(mirror, "ＸＹ９Ｚ０Ｗ７"))
+    }
+
+    @Test
+    fun `センサーのある端末では有効にした種類がそのまま出題できる`() {
+        val enabled = setOf(GameType.ARITHMETIC, GameType.SHAKE_DEVICE, GameType.WALK)
+        assertEquals(enabled, playableGameTypes(enabled, hasAccelerometer = true))
+    }
+
+    @Test
+    fun `センサーの無い端末では振ると歩くを出題できる種類から除く`() {
+        val enabled = setOf(GameType.ARITHMETIC, GameType.SHAKE_DEVICE, GameType.WALK)
+        assertEquals(setOf(GameType.ARITHMETIC), playableGameTypes(enabled, hasAccelerometer = false))
+    }
+
+    @Test
+    fun `出題できる最後の1つは外せないがそれ以外は切り替えられる`() {
+        val enabled = setOf(GameType.ARITHMETIC)
+        assertFalse(canToggleGame(enabled, GameType.ARITHMETIC, hasAccelerometer = true))
+        // 有効にする方向はいつでもできる
+        assertTrue(canToggleGame(enabled, GameType.TRANSCRIBE, hasAccelerometer = true))
+        assertTrue(canToggleGame(setOf(GameType.ARITHMETIC, GameType.TRANSCRIBE), GameType.ARITHMETIC, hasAccelerometer = true))
+    }
+
+    // センサーの無い端末で振るが有効のまま残っていると、件数では2つでも出題できるのは1つしかない
+    @Test
+    fun `センサーの無い端末では出題できない種類を数えずに最後の1つを判定する`() {
+        val enabled = setOf(GameType.ARITHMETIC, GameType.SHAKE_DEVICE)
+        assertFalse(canToggleGame(enabled, GameType.ARITHMETIC, hasAccelerometer = false))
+        // 同じ設定でもセンサーがあれば振るが残るので外せる
+        assertTrue(canToggleGame(enabled, GameType.ARITHMETIC, hasAccelerometer = true))
+    }
+
+    @Test
+    fun `センサーの無い端末では振ると歩くを切り替えられない`() {
+        val enabled = setOf(GameType.ARITHMETIC, GameType.SHAKE_DEVICE)
+        assertFalse(canToggleGame(enabled, GameType.SHAKE_DEVICE, hasAccelerometer = false))
+        assertFalse(canToggleGame(enabled, GameType.WALK, hasAccelerometer = false))
+    }
+
+    @Test
+    fun `センサーのある端末で振るだけが有効なら振るは外せない`() {
+        assertFalse(canToggleGame(setOf(GameType.SHAKE_DEVICE), GameType.SHAKE_DEVICE, hasAccelerometer = true))
     }
 
     @Test
@@ -136,6 +192,7 @@ class GameTest {
         val q = onlyType(GameType.MEMORY_PAIRS, Random(30)) as GameQuestion.MemoryPairs
         assertEquals("6", q.correctAnswer)
 
+        assertEquals(6, q.pairCount)
         assertTrue(judgeGameAnswer(q, "6"))
         assertFalse(judgeGameAnswer(q, "5"))
         assertFalse(judgeGameAnswer(q, "0"))

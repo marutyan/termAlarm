@@ -1,5 +1,6 @@
 package com.marutyan.termalarm.ui.skipgame
 
+import com.marutyan.termalarm.alarm.FakeScheduleStore
 import com.marutyan.termalarm.data.AlarmRepository
 import com.marutyan.termalarm.data.FakeAlarmDao
 import com.marutyan.termalarm.data.FakeAppSettingsDao
@@ -19,12 +20,16 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.DayOfWeek
 import kotlin.random.Random
+
+// 端末の時刻形式はJVMのテストでは取り出せないため、固定の形式を渡す
+private const val TEST_TIME_PATTERN = "H:mm"
 
 /**
  * SkipGameViewModelの単体テスト。
@@ -75,6 +80,7 @@ class SkipGameViewModelTest {
             hasShakeSensor = false,
             occurrenceIndex = 0,
             settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
         )
         advanceUntilIdle()
 
@@ -108,6 +114,7 @@ class SkipGameViewModelTest {
             hasShakeSensor = false,
             occurrenceIndex = 3,
             settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
         )
         advanceUntilIdle()
 
@@ -137,6 +144,7 @@ class SkipGameViewModelTest {
             hasShakeSensor = false,
             occurrenceIndex = 3,
             settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
         )
         advanceUntilIdle()
 
@@ -184,6 +192,7 @@ class SkipGameViewModelTest {
             hasShakeSensor = false,
             occurrenceIndex = 0,
             settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
         )
         advanceUntilIdle()
 
@@ -212,7 +221,7 @@ class SkipGameViewModelTest {
         val id = alarmRepository.add(schedule)
 
         // 全種類のゲームを有効にしてテスト
-        settingsRepository.update(AppSettings(enabledGames = GameType.entries.toSet()))
+        settingsRepository.update { AppSettings(enabledGames = GameType.entries.toSet()) }
 
         // 100問生成してSHAKE_DEVICEやWALKが出ないことを確認
         for (seed in 0..99) {
@@ -223,11 +232,168 @@ class SkipGameViewModelTest {
                 occurrenceIndex = 0,
                 random = Random(seed),
                 settingsRepository = settingsRepository,
+                timePattern = { TEST_TIME_PATTERN },
             )
             advanceUntilIdle()
             val question = viewModel.uiState.question!!
             assertTrue(question.type != GameType.SHAKE_DEVICE)
             assertTrue(question.type != GameType.WALK)
         }
+    }
+
+    // HARDの最終回は3問。同じ種類が続く場合の確認に使う
+    private suspend fun addHardSchedule(repeatDays: Set<DayOfWeek> = emptySet()): Long = alarmRepository.add(
+        AlarmSchedule(
+            id = 0L,
+            startMinutes = 420,
+            endMinutes = 450,
+            startIntervalMinutes = 10,
+            endIntervalMinutes = 10,
+            repeatDays = repeatDays,
+            label = "連続出題",
+            enabled = true,
+            challengeTiming = ChallengeTiming.EVERY_TIME,
+            challenge = ChallengeLevel.HARD,
+        ),
+    )
+
+    // 振るは毎回同じ値の問題になる。画面は出題ごとの番号で回数を作り直すため、番号が必ず変わることを確かめる
+    @Test
+    fun `同じ値の問題が続いても出題ごとの番号が変わり正解で進める`() = runTest {
+        val id = addHardSchedule()
+        settingsRepository.update { AppSettings(enabledGames = setOf(GameType.SHAKE_DEVICE)) }
+
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = true,
+            occurrenceIndex = 3,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+        assertEquals(3, viewModel.uiState.totalQuestions)
+
+        val first = viewModel.uiState
+        // 画面は目標回数に達したら正解の文字列を送る
+        viewModel.submitAnswer(first.question!!.correctAnswer)
+        val second = viewModel.uiState
+
+        assertEquals("同じ種類の問題はdata classとして等しい", first.question, second.question)
+        assertNotEquals(first.questionId, second.questionId)
+        assertEquals(1, second.currentQuestionIndex)
+
+        viewModel.submitAnswer(second.question!!.correctAnswer)
+        val third = viewModel.uiState
+        assertNotEquals(second.questionId, third.questionId)
+        assertEquals(2, third.currentQuestionIndex)
+
+        viewModel.submitAnswer("10")
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.isSuccess)
+    }
+
+    @Test
+    fun `不正解で出し直した問題にも新しい番号が付く`() = runTest {
+        val id = addHardSchedule()
+        settingsRepository.update { AppSettings(enabledGames = setOf(GameType.WALK)) }
+
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = true,
+            occurrenceIndex = 3,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+
+        val before = viewModel.uiState.questionId
+        viewModel.submitAnswer("31")
+
+        assertTrue(viewModel.uiState.justFailed)
+        assertNotEquals(before, viewModel.uiState.questionId)
+    }
+
+    // 有効が振ると歩くだけの設定でセンサーが無い端末でも、出題が止まらず計算へ倒れることを確かめる
+    @Test
+    fun `センサーの無い端末で出題できる種類が無ければ計算を出す`() = runTest {
+        val id = addHardSchedule()
+        settingsRepository.update { AppSettings(enabledGames = setOf(GameType.SHAKE_DEVICE, GameType.WALK)) }
+
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = false,
+            occurrenceIndex = 3,
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+
+        assertEquals(GameType.ARITHMETIC, viewModel.uiState.question!!.type)
+    }
+
+    // センサーはあっても登録に失敗した場合は、センサーの無い端末と同じく振ると歩くを出さない
+    @Test
+    fun `センサーの登録に失敗したら振ると歩くを以後出さず不正解にもしない`() = runTest {
+        val id = addHardSchedule()
+        settingsRepository.update { AppSettings(enabledGames = setOf(GameType.SHAKE_DEVICE, GameType.TRANSCRIBE)) }
+
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = true,
+            occurrenceIndex = 3,
+            random = Random(0),
+            settingsRepository = settingsRepository,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+
+        val before = viewModel.uiState
+        viewModel.onAccelerometerUnavailable()
+        val after = viewModel.uiState
+
+        assertEquals(GameType.TRANSCRIBE, after.question!!.type)
+        assertNotEquals(before.questionId, after.questionId)
+        assertFalse(after.justFailed)
+        assertEquals(before.currentQuestionIndex, after.currentQuestionIndex)
+
+        // 以後の出題でも振るは出ない
+        repeat(20) {
+            viewModel.submitAnswer("WRONG")
+            assertEquals(GameType.TRANSCRIBE, viewModel.uiState.question!!.type)
+        }
+    }
+
+    // 全問正解の直後に決定を2回押しても、ターム終了の保存と予約の片付けは1回だけにする
+    @Test
+    fun `ターム終了で最後の正解を2回送ってもセッション終了は1回だけ`() = runTest {
+        val id = addHardSchedule(repeatDays = setOf(DayOfWeek.MONDAY))
+        val scheduleStore = FakeScheduleStore(alarmRepository)
+
+        val viewModel = SkipGameViewModel(
+            repository = alarmRepository,
+            alarmId = id,
+            hasShakeSensor = false,
+            occurrenceIndex = null,
+            settingsRepository = settingsRepository,
+            scheduleStore = scheduleStore,
+            timePattern = { TEST_TIME_PATTERN },
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.isTermEnd)
+
+        repeat(viewModel.uiState.totalQuestions - 1) {
+            viewModel.submitAnswer(viewModel.uiState.question!!.correctAnswer)
+        }
+        val lastAnswer = viewModel.uiState.question!!.correctAnswer
+        viewModel.submitAnswer(lastAnswer)
+        viewModel.submitAnswer(lastAnswer)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.isSuccess)
+        assertEquals(listOf(id), scheduleStore.rescheduled + scheduleStore.cancelled)
     }
 }

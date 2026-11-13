@@ -129,22 +129,6 @@ val SettingsThemeIcon: ImageVector by lazy {
     )
 }
 
-/** プライバシーの線画アイコン。 */
-val SettingsPrivacyIcon: ImageVector by lazy {
-    buildSettingsIcon(
-        name = "SettingsPrivacy",
-        pathString = "M 6,10 h 12 a 2,2 0 0,1 2,2 v 7 a 2,2 0 0,1 -2,2 H 6 a 2,2 0 0,1 -2,-2 v -7 a 2,2 0 0,1 2,-2 z M 8,10 V 7 a 4,4 0 0,1 8,0 v 3",
-    )
-}
-
-/** このアプリについての線画アイコン。 */
-val SettingsAboutIcon: ImageVector by lazy {
-    buildSettingsIcon(
-        name = "SettingsAbout",
-        pathString = "M 12,3 a 9,9 0 1,0 0,18 a 9,9 0 1,0 0,-18 z M 12,11 v 5 M 12,8 h 0.01",
-    )
-}
-
 /** 右矢印（chevron-right）の線画アイコン。 */
 val SettingsChevronRightIcon: ImageVector by lazy {
     buildSettingsIcon(

@@ -71,9 +71,6 @@ private val PREDICTIVE_FADE_DURATION_MS = SCREEN_TRANSITION_DURATION_MS - PREDIC
 // タイマー新規追加画面の表示・非表示アニメーション時間(ミリ秒)。下からの出現と上への消去に合わせるために定義する。
 const val TIMER_ADD_TRANSITION_DURATION_MS = 300
 
-// 画面の高さが狭いと判定するしきい値(dp)。分割画面や小型端末で余白や文字サイズを詰める基準として用いる。
-val COMPACT_SCREEN_HEIGHT_THRESHOLD = 480.dp
-
 // ボタンを押下した際の縮小倍率。指の接触に応じた適度な押し込み感を出すために定義する。
 const val BUTTON_PRESS_SCALE = 0.92f
 
@@ -83,11 +80,6 @@ const val BUTTON_PRESS_DURATION_MS = 100
 // タイマーカードの状態切り替え時に色を遷移させる時間(ミリ秒)。急激な明度や色の変化を和らげるために定義する。
 const val TIMER_COLOR_TRANSITION_DURATION_MS = 200
 
-// 時計のアナログ・デジタル表示を切り替えるアニメーション時間(ミリ秒)。自然な拡大縮小フェードにするために定義する。
-const val CLOCK_MODE_TRANSITION_DURATION_MS = 300
-
-// アラーム一覧のスイッチ切り替え時に時刻等の色を遷移させる時間(ミリ秒)。急激な明度変化を和らげるために定義する。
-const val ALARM_COLOR_TRANSITION_DURATION_MS = 250
 
 // ホーム画面の「次の鳴動」セクションの開閉アニメーション時間(ミリ秒)。
 // 出現・消滅に合わせて下の一覧が滑らかに追従するよう定義する。
@@ -239,24 +231,6 @@ fun buttonPressAnimationSpec(): TweenSpec<Float> = tween(
  */
 fun timerColorAnimationSpec(): TweenSpec<Color> = tween(
     durationMillis = TIMER_COLOR_TRANSITION_DURATION_MS,
-    easing = FastOutSlowInEasing,
-)
-
-/**
- * 時計のアナログ・デジタル切り替え時の拡縮と透明度を補間するAnimationSpecを生成する。
- * 300msの減速曲線で前後の画面を自然にブレンドする。
- */
-fun clockModeAnimationSpec(): TweenSpec<Float> = tween(
-    durationMillis = CLOCK_MODE_TRANSITION_DURATION_MS,
-    easing = FastOutSlowInEasing,
-)
-
-/**
- * アラーム一覧のテキスト色切り替えを補間するAnimationSpecを生成する。
- * 250msかけて有効・無効時の色へじんわりと遷移させる。
- */
-fun alarmColorAnimationSpec(): TweenSpec<Color> = tween(
-    durationMillis = ALARM_COLOR_TRANSITION_DURATION_MS,
     easing = FastOutSlowInEasing,
 )
 

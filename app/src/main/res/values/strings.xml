@@ -159,6 +159,10 @@
     <string name="mirror_text_prompt">左右反転した英数字を入力してください</string>
     <string name="sequence_recall_prompt_wait">光る順序を覚えてください</string>
     <string name="sequence_recall_prompt_input">光った順にタップしてください</string>
+    <!-- 光った順を再現: 点灯中のセルを読み上げで伝える状態の言葉。画面には出さない -->
+    <string name="sequence_recall_lit_state">点灯</string>
+    <!-- 解除チャレンジのテンキー: 1文字消すキー(⌫)の読み上げ -->
+    <string name="game_keypad_backspace">1文字消す</string>
     <string name="memory_pairs_prompt">ペアをそろえてください</string>
     <string name="memory_pairs_progress">%1$d / %2$d ペア</string>
     <string name="shake_device_prompt">端末を振ってください</string>

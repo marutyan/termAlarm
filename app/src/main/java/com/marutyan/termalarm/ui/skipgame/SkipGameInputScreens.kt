@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -30,9 +31,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -101,6 +106,10 @@ internal fun AnswerDisplay(
     }
 }
 
+// テンキーの1文字消すキーと確定キーに表示する記号
+private const val KEY_BACKSPACE = "\u232B"
+private const val KEY_CONFIRM = "\u2713"
+
 /**
  * 0〜9、バックスペース、確定キーを配置したテンキーComposable。
  * 押しやすい44dp以上の領域を確保し、数値回答の入力を提供するために用いる。
@@ -112,7 +121,10 @@ internal fun NumericKeypad(
     onConfirmKey: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val keys = remember { listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "\u232B", "0", "\u2713") }
+    val keys = remember { listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", KEY_BACKSPACE, "0", KEY_CONFIRM) }
+    // 記号だけのキーは読み上げで意味が伝わらないため、言葉の説明を付ける
+    val backspaceDescription = stringResource(R.string.game_keypad_backspace)
+    val confirmDescription = stringResource(R.string.decide)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -125,6 +137,11 @@ internal fun NumericKeypad(
             ) {
                 for (colIndex in 0..2) {
                     val key = keys[rowIndex * 3 + colIndex]
+                    val keyDescription = when (key) {
+                        KEY_BACKSPACE -> backspaceDescription
+                        KEY_CONFIRM -> confirmDescription
+                        else -> null
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -137,8 +154,8 @@ internal fun NumericKeypad(
                                 indication = ripple(),
                                 onClick = {
                                     when (key) {
-                                        "\u232B" -> onBackspace()
-                                        "\u2713" -> onConfirmKey()
+                                        KEY_BACKSPACE -> onBackspace()
+                                        KEY_CONFIRM -> onConfirmKey()
                                         else -> onDigit(key)
                                     }
                                 },
@@ -151,8 +168,13 @@ internal fun NumericKeypad(
                                 fontFamily = ibmPlexMonoFontFamily(300),
                                 fontSize = 20.sp,
                                 fontFeatureSettings = "tnum",
-                                color = if (key == "\u2713") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                color = if (key == KEY_CONFIRM) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             ),
+                            modifier = if (keyDescription != null) {
+                                Modifier.semantics { contentDescription = keyDescription }
+                            } else {
+                                Modifier
+                            },
                         )
                     }
                 }
@@ -231,19 +253,17 @@ internal fun CountShapesGameContent(
             ),
         )
 
-        // 12個の図形を4列グリッドで配置
+        // 出題された図形を4列のグリッドで配置する。行の数は図形の数から決まる
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (row in 0..2) {
+            for (rowShapes in question.shapes.chunked(COUNT_SHAPES_COLUMNS)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    for (col in 0..3) {
-                        val index = row * 4 + col
-                        val shape = question.shapes.getOrElse(index) { ShapeKind.CIRCLE }
+                    for (shape in rowShapes) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -286,91 +306,14 @@ internal fun TranscribeGameContent(
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var answer by rememberSaveable(question) { mutableStateOf("") }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        GameKindBadge(title = stringResource(R.string.game_kind_transcribe))
-
-        Text(
-            text = stringResource(R.string.transcribe_prompt),
-            style = TextStyle(
-                fontSize = 13.sp,
-                color = MaterialTheme.customColors.subtleText,
-            ),
-        )
-
-        // 提示文字列（大きく表示）
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
-                .padding(vertical = 18.dp, horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = question.text,
-                style = TextStyle(
-                    fontFamily = ibmPlexMonoFontFamily(400),
-                    fontSize = 28.sp,
-                    letterSpacing = 0.12.em,
-                    fontFeatureSettings = "tnum",
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-            )
-        }
-
-        OutlinedTextField(
-            value = answer,
-            onValueChange = { answer = it.uppercase() },
-            singleLine = true,
-            textStyle = TextStyle(
-                fontFamily = ibmPlexMonoFontFamily(400),
-                fontSize = 20.sp,
-                letterSpacing = 0.08.em,
-                color = MaterialTheme.colorScheme.onSurface,
-            ),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-            ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (answer.isNotEmpty()) onSubmit(answer) }),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        // 決定ボタン
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (answer.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer)
-                .clickable(
-                    enabled = answer.isNotEmpty(),
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(),
-                    onClick = { onSubmit(answer) },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.decide),
-                style = TextStyle(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (answer.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.customColors.subtleText,
-                ),
-            )
-        }
-    }
+    TextEntryGameContent(
+        kindTitle = stringResource(R.string.game_kind_transcribe),
+        prompt = stringResource(R.string.transcribe_prompt),
+        shownText = question.text,
+        isMirrored = false,
+        onSubmit = onSubmit,
+        modifier = modifier,
+    )
 }
 
 /**
@@ -383,24 +326,50 @@ internal fun MirrorTextGameContent(
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var answer by rememberSaveable(question) { mutableStateOf("") }
+    TextEntryGameContent(
+        kindTitle = stringResource(R.string.game_kind_mirror_text),
+        prompt = stringResource(R.string.mirror_text_prompt),
+        shownText = question.text,
+        isMirrored = true,
+        onSubmit = onSubmit,
+        modifier = modifier,
+    )
+}
+
+/**
+ * 英数字を見せて入力させるゲームの共通画面。書き写しと鏡文字は、見せ方（反転するか）と文言だけが違う。
+ *
+ * 日本語入力のまま全角で打たれると不正解になるため、英数字のキーボードを求め、大文字と自動修正なしを指定する。
+ * それでも全角で入った場合に備え、判定側でも半角へそろえている。
+ */
+@Composable
+private fun TextEntryGameContent(
+    kindTitle: String,
+    prompt: String,
+    shownText: String,
+    isMirrored: Boolean,
+    onSubmit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var answer by rememberSaveable { mutableStateOf("") }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        GameKindBadge(title = stringResource(R.string.game_kind_mirror_text))
+        GameKindBadge(title = kindTitle)
 
         Text(
-            text = stringResource(R.string.mirror_text_prompt),
+            text = prompt,
             style = TextStyle(
                 fontSize = 13.sp,
                 color = MaterialTheme.customColors.subtleText,
             ),
         )
 
-        // 水平方向に反転描画（scaleX = -1f）した文字列
+        // 提示文字列（大きく表示）。鏡文字では水平方向に反転描画（scaleX = -1f）する。
+        // 大きい文字の設定で幅が足りないときだけ縮めて1行に収める
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -411,8 +380,8 @@ internal fun MirrorTextGameContent(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = question.text,
-                modifier = Modifier.graphicsLayer(scaleX = -1f),
+                text = shownText,
+                modifier = if (isMirrored) Modifier.graphicsLayer(scaleX = -1f) else Modifier,
                 style = TextStyle(
                     fontFamily = ibmPlexMonoFontFamily(400),
                     fontSize = 28.sp,
@@ -420,6 +389,13 @@ internal fun MirrorTextGameContent(
                     fontFeatureSettings = "tnum",
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 16.sp,
+                    maxFontSize = 28.sp,
+                    stepSize = 1.sp,
+                ),
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -439,7 +415,12 @@ internal fun MirrorTextGameContent(
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
             ),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Ascii,
+                imeAction = ImeAction.Done,
+            ),
             keyboardActions = KeyboardActions(onDone = { if (answer.isNotEmpty()) onSubmit(answer) }),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -470,6 +451,9 @@ internal fun MirrorTextGameContent(
         }
     }
 }
+
+// 図形を数えるゲームで、1行に並べる図形の数
+private const val COUNT_SHAPES_COLUMNS = 4
 
 /**
  * ShapeKindに対応するUnicode記号文字列を返すヘルパー関数。
