@@ -30,8 +30,8 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * タイマータブ(TimerScreen)を「画面から操作する経路」で保証する。PMがDBへ直接書き込んで確認しようとして
- * 失敗した(アプリの停止状態やブロードキャストの制約)ため、実際にボタンを押す経路をComposeテストで固める。
+ * タイマータブ(TimerScreen)を「画面から操作する経路」で保証する。DBへ直接書き込んで確かめる方法は
+ * アプリの停止状態やブロードキャストの制約で働かないため、実際にボタンを押す経路をComposeテストで固める。
  *
  * 残り時間の秒単位の計算そのものはTimerDomainTestが固定した時刻で検証するため、ここでは
  * 「操作した結果、一覧の表示や永続化されたTimerStateが正しく変わるか」までを見る。
@@ -77,20 +77,19 @@ class TimerScreenTest {
         }
     }
 
-    // 動作中のタイマーが1件も無いとき、追加ボタンだけが出ることを保証する。
-    // テンキーは追加ボタンを押してから出す(docs/SPEC.md「タイマー」)
+    // タイマーが1件も無いとき、数字を入れる画面をそのまま出し、追加ボタンは出さないことを保証する。
+    // 押す先が同じ画面になるため、追加ボタンは1件以上あるときだけ出す
     @Test
-    fun タイマーが無いとき追加ボタンが出る() {
+    fun タイマーが無いとき数字を入れる画面が出る() {
         setScreen()
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).assertExists()
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_start)).assertDoesNotExist()
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_start)), 5_000)
+        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).assertDoesNotExist()
     }
 
-    // 追加ボタンからテンキーを開き、5分00秒(5 → 0 → 0)を入力して開始すると一覧に1件現れることを保証する。
+    // 数字を入れる画面で5分00秒(5 → 0 → 0)を入力して開始すると一覧に1件現れることを保証する。
     @Test
     fun 開始すると一覧に1件現れる() {
         setScreen()
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).performClick()
         composeTestRule.waitUntilAtLeastOneExists(hasText("5"), 5_000)
         composeTestRule.onNodeWithText("5").performClick()
         composeTestRule.onNodeWithText("0").performClick()
@@ -109,7 +108,6 @@ class TimerScreenTest {
     @Test
     fun すぐ選べる長さのボタンを押すと即座にタイマーが始まる() {
         setScreen()
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).performClick()
         composeTestRule.waitUntilAtLeastOneExists(hasText("1分"), 5_000)
         composeTestRule.onNodeWithText("1分").performClick()
 
@@ -119,14 +117,23 @@ class TimerScreenTest {
         assertEquals(TimerRunState.RUNNING, saved.runState)
     }
 
-    // 追加画面で右上の閉じるボタン(×)を押すと入力がキャンセルされて一覧に戻ることを保証する
+    // 1件以上あるときに追加ボタンから開いた数字を入れる画面は、戻る操作で閉じて一覧に戻ることを保証する。
+    // 追加画面には閉じるボタンを置いていない
     @Test
-    fun 閉じるボタンを押すと追加画面が閉じる() {
+    fun 戻る操作で追加画面が閉じる() {
+        runBlocking {
+            repository.add(startTimer(0L, "", 300_000L, SystemClock.elapsedRealtime(), System.currentTimeMillis()))
+        }
         setScreen()
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).performClick()
-        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_cancel)), 5_000)
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_cancel)).performClick()
         composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_add)), 5_000)
+        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).performClick()
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_start)), 5_000)
+        composeTestRule.runOnUiThread {
+            composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_add)), 5_000)
+        // 切り替えは薄れながら進むため、消え終わるまで待つ
+        composeTestRule.waitUntilDoesNotExist(hasContentDescription(string(R.string.timer_start)), 5_000)
     }
 
     // 2件開始すると両方が一覧に出て、それぞれ独立した状態(合計時間・実行状態)を持つことを保証する
@@ -136,8 +143,7 @@ class TimerScreenTest {
         val addDescription = string(R.string.timer_add)
         val startDescription = string(R.string.timer_start)
 
-        // 1件目は、追加ボタンからテンキーを開いて 5分00秒 (5 → 0 → 0) を入力して開始する
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).performClick()
+        // 1件目は、0件なので最初から出ているテンキーで 5分00秒 (5 → 0 → 0) を入力して開始する
         composeTestRule.waitUntilAtLeastOneExists(hasText("5"), 5_000)
         composeTestRule.onNodeWithText("5").performClick()
         composeTestRule.onNodeWithText("0").performClick()
@@ -259,8 +265,9 @@ class TimerScreenTest {
         composeTestRule.onNodeWithContentDescription(string(R.string.timer_delete)).performClick()
 
         composeTestRule.waitUntil(5_000) { runBlocking { repository.observeAll().first().isEmpty() } }
-        // 最後の1件を消すと、追加ボタンだけが残る
-        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).assertExists()
+        // 最後の1件を消すと、数字を入れる画面に切り替わり、追加ボタンは消える
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_start)), 5_000)
+        composeTestRule.waitUntilDoesNotExist(hasContentDescription(string(R.string.timer_add)), 5_000)
     }
 
     /**

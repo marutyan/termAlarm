@@ -3,13 +3,12 @@ package com.marutyan.termalarm.data
 import com.marutyan.termalarm.domain.StopwatchLap
 import com.marutyan.termalarm.domain.StopwatchState
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
  * ストップウォッチの永続化を担うリポジトリ。公開APIはdomain.StopwatchState/StopwatchLapのみを扱い、
  * Room固有の型(Entity)をstopwatch/ui層に漏らさない(data.TimerRepositoryと同じ方針)。
- * 状態の遷移計算はdomain層(StopwatchCalculator)の責務とし、ここでは読み書きだけを行う。
+ * 状態の遷移計算はdomain層(StopwatchCalculator)の責務とし、ここでは読み書きと、その排他だけを行う。
  */
 class StopwatchRepository(private val dao: StopwatchDao) {
 
@@ -21,13 +20,43 @@ class StopwatchRepository(private val dao: StopwatchDao) {
 
     suspend fun updateState(state: StopwatchState) = dao.upsertState(state.toEntity())
 
+    /**
+     * いまの状態を読み、[transform]の結果を書き込むまでを1つのトランザクションで行う。
+     * 画面に出ている状態ではなく保存された状態をもとに決めるため、読み込み前の表示や
+     * 別の操作と重なっても、計測中の値を古い値で上書きしない。
+     */
+    suspend fun updateStateAtomically(transform: (StopwatchState) -> StopwatchState) {
+        dao.runInTransaction {
+            val current = getStateOnce()
+            val next = transform(current)
+            if (next != current) updateState(next)
+        }
+    }
+
     fun observeLaps(): Flow<List<StopwatchLap>> =
         dao.observeLaps().map { entities -> entities.map { it.toDomain() } }
 
-    // ラップ記録時、直前ラップとの差分計算(domain.recordLap)に必要な既存ラップ一覧を取得する
-    suspend fun getLapsOnce(): List<StopwatchLap> = observeLaps().first()
+    suspend fun getLapsOnce(): List<StopwatchLap> = dao.getLapsOnce().map { it.toDomain() }
+
+    /**
+     * 状態と既存のラップを読み、[makeLap]が返したラップを1件足すまでを1つのトランザクションで行う。
+     * [makeLap]がnullを返したら何も足さない（動作中でないときなど）。
+     * 連打しても番号が重ならず、リセットと重なっても消したはずのラップが残らない。
+     */
+    suspend fun addLapAtomically(makeLap: (StopwatchState, List<StopwatchLap>) -> StopwatchLap?) {
+        dao.runInTransaction {
+            val lap = makeLap(getStateOnce(), getLapsOnce()) ?: return@runInTransaction
+            addLap(lap)
+        }
+    }
+
+    // 状態の書き換えと全ラップの削除を1つのトランザクションで行う。リセットに使う
+    suspend fun resetAtomically(state: StopwatchState) {
+        dao.runInTransaction {
+            dao.clearLaps()
+            updateState(state)
+        }
+    }
 
     suspend fun addLap(lap: StopwatchLap) = dao.insertLap(lap.toEntity())
-
-    suspend fun clearLaps() = dao.clearLaps()
 }

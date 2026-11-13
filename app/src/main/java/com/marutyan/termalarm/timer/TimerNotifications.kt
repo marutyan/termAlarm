@@ -103,7 +103,7 @@ object TimerNotifications {
 
         val contentIntent = PendingIntent.getActivity(
             context,
-            0,
+            TIMER_CONTENT_REQUEST_CODE,
             // 通知を押したらタイマーのタブを開く。一覧が出ると、どのタイマーの話か分からない
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_DEEPLINK_TAB, TermAlarmTab.TIMER.name),
@@ -262,7 +262,7 @@ object TimerNotifications {
      * 一度作ったチャンネルは重要度を上げられないため、古いものは消して新しいIDで作り直す。
      */
     private fun ensureChannel(context: Context, isFiring: Boolean): String {
-        NotificationChannels.delete(context, LEGACY_TIMER_NOTIFICATION_CHANNEL_ID)
+        deleteLegacyChannelOnce(context)
         return if (isFiring) {
             NotificationChannels.ensure(
                 context,
@@ -278,6 +278,17 @@ object TimerNotifications {
                 NotificationManager.IMPORTANCE_DEFAULT,
             )
         }
+    }
+
+    // このプロセスで旧チャンネルを消し終えたか。通知は毎秒作り直すため、毎回消しに行かないようにする
+    @Volatile
+    private var legacyChannelDeleted = false
+
+    // 旧チャンネルはプロセスごとに1回だけ消す。消した後は二度と作らないので、それで足りる
+    private fun deleteLegacyChannelOnce(context: Context) {
+        if (legacyChannelDeleted) return
+        NotificationChannels.delete(context, LEGACY_TIMER_NOTIFICATION_CHANNEL_ID)
+        legacyChannelDeleted = true
     }
 
     const val ACTION_STOP = "com.marutyan.termalarm.timer.STOP"

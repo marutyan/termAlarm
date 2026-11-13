@@ -23,3 +23,8 @@ const val TIMER_FIRING_NOTIFICATION_CHANNEL_ID = "timer_firing"
 
 // 動作中/完了のタイマーが1件でもある間、常に表示し続けるフォアグラウンド通知のID
 const val TIMER_FOREGROUND_NOTIFICATION_ID = 2001
+
+// 通知を押したときに画面を開くPendingIntentの番号。番号が同じだと、FLAG_UPDATE_CURRENTで
+// 別の機能(ストップウォッチなど)の通知のextraを上書きし合い、開くタブが入れ替わるため、機能ごとに分ける。
+// アラームは同じ画面を開くPendingIntentにアラームのid(1以上)を使うため、重ならないよう負の値にする
+const val TIMER_CONTENT_REQUEST_CODE = -2001

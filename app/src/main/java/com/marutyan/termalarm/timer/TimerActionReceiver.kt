@@ -6,10 +6,10 @@ import android.content.Intent
 import com.marutyan.termalarm.notification.runAsync
 
 /**
- * 通知のボタン（停止／+1分／一時停止）の受け口。
+ * 通知のボタン（停止／+1分／一時停止／再開）の受け口。
  *
- * 動作中のタイマーはサービスを持たないため、ボタンの宛先をサービスにできない。
- * 保存が終わるまでプロセスを生かす必要があるので、runAsyncを通して走らせる。
+ * 一時停止中だけのときはTimerForegroundServiceが止まっているため、ボタンの宛先をサービスにできない。
+ * どの状態でも同じ受け口で受け、保存が終わるまでプロセスを生かすためにrunAsyncを通して走らせる。
  */
 class TimerActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

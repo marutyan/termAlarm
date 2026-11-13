@@ -1,5 +1,6 @@
 package com.marutyan.termalarm.stopwatch
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -18,6 +19,9 @@ import com.marutyan.termalarm.notification.NotificationChannels
 import com.marutyan.termalarm.data.StopwatchRepository
 import com.marutyan.termalarm.domain.StopwatchRunState
 import com.marutyan.termalarm.domain.elapsedMillis
+import com.marutyan.termalarm.domain.millisUntilNextStopwatchSecond
+import com.marutyan.termalarm.ui.alarmlist.TermAlarmTab
+import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_TAB
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,15 +32,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * 動作中(RUNNING)の間だけ生存するフォアグラウンドサービス。1秒ごとにRepositoryを読み直して
+ * 動作中(RUNNING)の間だけ生存するフォアグラウンドサービス。秒が変わるたびにRepositoryを読み直して
  * 通知の経過時間を更新し、RUNNINGでなくなったら(一時停止・リセット)自分を止める。
  * 画面を閉じても計測を続ける要件(docs/SPEC.md「ストップウォッチタブ」)のうち、
  * 「通知に経過時間を出す」部分をこのループが担う。計測自体はDBに保存されたanchor値から
  * いつでも再計算できるため、一時停止中はサービスを止めても経過時間の正しさに影響しない。
  *
  * 通知は秒単位の更新に留める(1/100秒までは出さない)。画面表示と違って常時見えるものではなく、
- * 1秒ごとの更新で実用上十分な一方、更新頻度を上げても電池を消費するだけでほぼ意味が無いため
- * (詳細はui/stopwatch/StopwatchScreen.ktのコメントを参照)。
+ * 1秒ごとの更新で実用上十分な一方、更新頻度を上げても電池を消費するだけでほぼ意味が無いため。
  *
  * media再生や位置情報など既存のforegroundServiceTypeのどれにも当てはまらないため、
  * Android 14+のポリシーに従いspecialUseとして宣言する(AndroidManifest.xml)。
@@ -46,57 +49,89 @@ class StopwatchForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loopJob: Job? = null
 
+    // 最後に出した通知。開始の依頼が重なったとき、中身の無い通知へ戻さずに同じものを出し直すために持つ
+    @Volatile
+    private var lastNotification: Notification? = null
+
+    // 最後に受け取った開始の依頼の番号。止めるときに渡し、止める判断の後に届いた依頼ごと消さないようにする
+    @Volatile
+    private var latestStartId = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        // startForegroundService()からは数秒以内にstartForeground()を呼ぶ必要があるため、
-        // 内容が確定する最初のtick()を待たずここで一旦通知を出す
-        updateNotification(0L)
         loopJob = scope.launch {
             while (isActive) {
-                if (!tick()) break
-                delay(1000)
+                delay(tick() ?: break)
             }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
         }
     }
 
-    // startCommandそのものには意味を持たせず、常駐ループ(onCreateで開始済み)に処理を一本化する
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+    /**
+     * startForegroundService()で起こされるたびに、数秒以内にstartForeground()を呼ぶ決まりがある。
+     * 既に動いているときも呼ぶ。最初は経過時間を読む前なので0で出し、以降は直前の通知を使う。
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        ServiceCompat.startForeground(
+            this,
+            STOPWATCH_FOREGROUND_NOTIFICATION_ID,
+            lastNotification ?: buildNotification(0L),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+        )
+        return START_NOT_STICKY
+    }
 
-    // RUNNINGでなくなっていたらfalseを返し、ループ側でサービスを止めさせる
-    private suspend fun tick(): Boolean {
+    /**
+     * 見回りの1回。動作中なら通知を出し直し、次に見回るまでのミリ秒を返す。
+     * 動作中でなければ自分を止めてnullを返す。止める判断の後に新しい開始の依頼が届いていれば、
+     * 止めずにすぐ見回り直す（保存された状態を読み直して決め直す）。
+     */
+    private suspend fun tick(): Long? {
+        // 読む前に番号を取っておく。読んだ後に届いた依頼は、この番号より新しい
+        val startIdBeforeRead = latestStartId
         val state = repository().getStateOnce()
-        if (state.runState != StopwatchRunState.RUNNING) return false
+        if (state.runState != StopwatchRunState.RUNNING) {
+            if (!stopSelfResult(startIdBeforeRead)) return 0L
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            return null
+        }
         val elapsed = elapsedMillis(state, SystemClock.elapsedRealtime(), System.currentTimeMillis())
         updateNotification(elapsed)
-        return true
+        // 次に通知の秒が変わる瞬間の少し後に起きる。ちょうどに起きると同じ秒のままになる
+        return millisUntilNextStopwatchSecond(elapsed) + TICK_OVERSHOOT_MILLIS
     }
 
     private fun updateNotification(elapsedMillis: Long) {
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(this, ensureChannel())
-            .setSmallIcon(R.drawable.ic_stat_alarm)
-            .setContentTitle(getString(R.string.stopwatch_notification_title))
-            .setContentText(getString(R.string.stopwatch_notification_text, formatElapsed(elapsedMillis, includeCentiseconds = false)))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
-            .setContentIntent(contentIntent)
-            .build()
+        val notification = buildNotification(elapsedMillis)
+        lastNotification = notification
         ServiceCompat.startForeground(
             this,
             STOPWATCH_FOREGROUND_NOTIFICATION_ID,
             notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )
+    }
+
+    private fun buildNotification(elapsedMillis: Long): Notification {
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            STOPWATCH_CONTENT_REQUEST_CODE,
+            // 通知を押したらストップウォッチの画面を開く
+            Intent(this, MainActivity::class.java)
+                .putExtra(EXTRA_DEEPLINK_TAB, TermAlarmTab.STOPWATCH.name),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, ensureChannel())
+            .setSmallIcon(R.drawable.ic_stat_alarm)
+            .setContentTitle(getString(R.string.stopwatch_notification_title))
+            .setContentText(getString(R.string.stopwatch_notification_text, formatStopwatchNotificationTime(elapsedMillis)))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+            .setContentIntent(contentIntent)
+            .build()
     }
 
     // 通知チャンネルは一度だけ作成すればよい。1秒ごとの更新で毎回鳴らさないようIMPORTANCE_LOWにする
@@ -116,6 +151,9 @@ class StopwatchForegroundService : Service() {
     }
 
     companion object {
+        // 次の秒へ変わる瞬間より、このぶんだけ後に起きる。ちょうどに起きると同じ秒のままになる
+        private const val TICK_OVERSHOOT_MILLIS = 20L
+
         /**
          * RUNNINGになったかもしれないタイミングで呼ぶ。サービス自身が不要になったら自分で止まる設計なので、
          * 呼び出し側(ui/stopwatch, StopwatchRescheduleReceiver)は「開始・再開・再起動直後」など

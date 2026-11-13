@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -11,11 +12,11 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface StopwatchDao {
-    // idは常にSTOPWATCH_SINGLETON_ID(0)固定。行が無い(初回起動時)場合はnullが返る
-    @Query("SELECT * FROM stopwatch_state WHERE id = 0")
+    // 行は常にSTOPWATCH_SINGLETON_IDの1行だけ。行が無い(初回起動時)場合はnullが返る
+    @Query("SELECT * FROM stopwatch_state WHERE id = $STOPWATCH_SINGLETON_ID")
     fun observeState(): Flow<StopwatchStateEntity?>
 
-    @Query("SELECT * FROM stopwatch_state WHERE id = 0")
+    @Query("SELECT * FROM stopwatch_state WHERE id = $STOPWATCH_SINGLETON_ID")
     suspend fun getStateOnce(): StopwatchStateEntity?
 
     // 単一行のシングルトンテーブルのため、無ければ挿入・あれば置き換えるupsertとして扱う
@@ -25,10 +26,23 @@ interface StopwatchDao {
     @Query("SELECT * FROM stopwatch_lap ORDER BY lapNumber")
     fun observeLaps(): Flow<List<StopwatchLapEntity>>
 
+    @Query("SELECT * FROM stopwatch_lap ORDER BY lapNumber")
+    suspend fun getLapsOnce(): List<StopwatchLapEntity>
+
     @Insert
     suspend fun insertLap(entity: StopwatchLapEntity)
 
     // リセット時に全ラップを消す
     @Query("DELETE FROM stopwatch_lap")
     suspend fun clearLaps()
+
+    /**
+     * 読んでから書くまでを1つのトランザクションで行う。
+     * ラップの連打で同じ番号が2つできたり、リセットの間に古いラップが入り込んだりしないよう、
+     * 読み書きが重なる操作はすべてここを通す。
+     */
+    @Transaction
+    suspend fun runInTransaction(block: suspend () -> Unit) {
+        block()
+    }
 }

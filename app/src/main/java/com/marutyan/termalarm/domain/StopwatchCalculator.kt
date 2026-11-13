@@ -2,22 +2,19 @@ package com.marutyan.termalarm.domain
 
 /**
  * 現在の経過時間(ミリ秒)を返す。IDLE/PAUSEDはaccumulatedMillisがそのまま現在の経過時間なので、
- * 時間経過による再計算はしない。RUNNINGのときは経過時間の基準としてSystemClock.elapsedRealtime()を
- * 使うのが原則だが、端末再起動が起きるとelapsedRealtime()は0から数え直されるため、anchor記録時より
- * 小さい値になる。これを再起動の合図とみなし、そのときだけ壁時計(currentTimeMillis)側の差分で
- * 経過時間を計算し直す。これが「計測はelapsedRealtime基準、再起動をまたぐ復元だけ壁時計」を
- * 両立させる仕組み（docs/SPEC.md「計測の精度について」、タイマー機能のTimerCalculator.remainingMillisと同じ考え方）。
+ * 時間経過による再計算はしない。RUNNINGのときは基準からの経過を[millisSinceAnchor]で測る
+ * （再起動をまたいだときだけ壁時計の差分になる。タイマーのremainingMillisと同じ仕組み）。
  */
 fun elapsedMillis(state: StopwatchState, nowElapsedRealtime: Long, nowWallClockMillis: Long): Long {
     if (state.runState != StopwatchRunState.RUNNING) {
         return state.accumulatedMillis
     }
-    val elapsedSinceAnchor = if (nowElapsedRealtime >= state.anchorElapsedRealtime) {
-        nowElapsedRealtime - state.anchorElapsedRealtime
-    } else {
-        // elapsedRealtimeが逆行＝再起動が起きた合図。壁時計の差分にフォールバックする
-        nowWallClockMillis - state.anchorWallClockMillis
-    }
+    val elapsedSinceAnchor = millisSinceAnchor(
+        state.anchorElapsedRealtime,
+        state.anchorWallClockMillis,
+        nowElapsedRealtime,
+        nowWallClockMillis,
+    )
     return state.accumulatedMillis + elapsedSinceAnchor.coerceAtLeast(0L)
 }
 
@@ -56,9 +53,8 @@ fun resetStopwatch(nowElapsedRealtime: Long, nowWallClockMillis: Long): Stopwatc
 
 /**
  * 端末再起動の直後、保存されていたRUNNINGの状態を新しいelapsedRealtimeへ再アンカーする。
- * elapsedMillis()自身も逆行を検知して壁時計へフォールバックするが、その結果を保存し直さないままだと
- * 「保存されていたanchorElapsedRealtimeの値に端末の稼働時間が追いつくまで」ずっと壁時計基準のままになってしまう
- * （起動直後はelapsedRealtimeが小さい値からやり直されるため）。起動のたびに一度だけ現在時刻へ張り直すことで、
+ * elapsedMillis()自身も再起動を検知して壁時計へ切り替えるが、その結果を保存し直さないままだと
+ * 壁時計基準の計算が続き、時計の変更の影響を受ける。起動のたびに一度だけ現在時刻へ張り直すことで、
  * 以降は再びelapsedRealtime基準の計測に戻す（タイマー機能のrebaseTimerAfterRebootと同じ考え方）。
  */
 fun rebaseStopwatchAfterReboot(state: StopwatchState, nowElapsedRealtime: Long, nowWallClockMillis: Long): StopwatchState {
@@ -83,3 +79,10 @@ fun recordLap(currentTotalMillis: Long, previousLaps: List<StopwatchLap>): Stopw
         totalMillis = currentTotalMillis,
     )
 }
+
+/**
+ * 通知に出す経過時間(秒の切り捨て)が、次に1つ増えるまでのミリ秒。1..1000を返す。
+ * 一定の1秒ごとに出し直すと、秒が変わる位置と出し直す位置がずれて、通知の数字が最大1秒遅れて見える。
+ */
+fun millisUntilNextStopwatchSecond(elapsedMillis: Long): Long =
+    1000L - elapsedMillis.coerceAtLeast(0L) % 1000L
