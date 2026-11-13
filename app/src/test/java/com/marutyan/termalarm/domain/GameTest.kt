@@ -14,16 +14,67 @@ private fun onlyType(type: GameType, random: Random): GameQuestion =
 
 class GameTest {
 
-    @Test
-    fun `計算問題は左辺と右辺から演算した結果が正解になる`() {
-        val q = onlyType(GameType.ARITHMETIC, Random(1)) as GameQuestion.Arithmetic
-        val expected = if (q.isAddition) q.left + q.right else q.left - q.right
-        assertEquals(expected.toString(), q.correctAnswer)
-        assertTrue(q.left in 10..99)
-        assertTrue(q.right in 10..99)
+    // 期待値は製品の生成処理を使わず、式から直接計算する
+    private fun evaluate(q: GameQuestion.Arithmetic): Int = when (q.operator) {
+        ArithmeticOperator.PLUS -> q.left + q.right
+        ArithmeticOperator.MINUS -> q.left - q.right
+        ArithmeticOperator.TIMES -> q.left * q.right
+        ArithmeticOperator.DIVIDE -> q.left / q.right
+    }
 
-        assertTrue(judgeGameAnswer(q, expected.toString()))
-        assertFalse(judgeGameAnswer(q, (expected + 1).toString()))
+    // 多数のseedで作った計算問題。演算ごとの不変条件を確かめるのに使う
+    private fun manyArithmetic(): List<GameQuestion.Arithmetic> =
+        (0 until 2000).map { seed -> onlyType(GameType.ARITHMETIC, Random(seed)) as GameQuestion.Arithmetic }
+
+    @Test
+    fun `計算問題は式から計算した値だけが正解になる`() {
+        for (q in manyArithmetic()) {
+            val expected = evaluate(q)
+            assertEquals("$q", expected.toString(), q.correctAnswer)
+            assertTrue(judgeGameAnswer(q, expected.toString()))
+            assertFalse(judgeGameAnswer(q, (expected + 1).toString()))
+            assertFalse(judgeGameAnswer(q, (expected - 1).toString()))
+        }
+    }
+
+    @Test
+    fun `計算問題は四則演算のすべてが出る`() {
+        assertEquals(ArithmeticOperator.entries.toSet(), manyArithmetic().map { it.operator }.toSet())
+    }
+
+    // 割り算は割り切れるものだけを出す。余りがあると答えが整数で1つに決まらない
+    @Test
+    fun `割り算は必ず割り切れて答えは正の整数になる`() {
+        val divisions = manyArithmetic().filter { it.operator == ArithmeticOperator.DIVIDE }
+        assertTrue(divisions.isNotEmpty())
+        for (q in divisions) {
+            assertEquals("$q は割り切れない", 0, q.left % q.right)
+            assertEquals(q.left / q.right, q.correctAnswer.toInt())
+            assertTrue("$q の答えが正でない", q.correctAnswer.toInt() > 0)
+            assertTrue("$q の割る数が範囲外", q.right in 3..9)
+            assertTrue("$q の答えが範囲外", q.correctAnswer.toInt() in 11..29)
+        }
+    }
+
+    @Test
+    fun `掛け算は2桁と1桁の積で答えは正の整数になる`() {
+        val products = manyArithmetic().filter { it.operator == ArithmeticOperator.TIMES }
+        assertTrue(products.isNotEmpty())
+        for (q in products) {
+            assertTrue("$q の2桁側が範囲外", q.left in 11..29)
+            assertTrue("$q の1桁側が範囲外", q.right in 3..9)
+            assertTrue("$q の答えが正でない", q.correctAnswer.toInt() > 0)
+        }
+    }
+
+    @Test
+    fun `足し算と引き算は2桁どうしの式になる`() {
+        val addSub = manyArithmetic().filter { it.operator == ArithmeticOperator.PLUS || it.operator == ArithmeticOperator.MINUS }
+        assertTrue(addSub.isNotEmpty())
+        for (q in addSub) {
+            assertTrue("$q", q.left in 10..99)
+            assertTrue("$q", q.right in 10..99)
+        }
     }
 
     @Test
@@ -225,17 +276,63 @@ class GameTest {
         }
     }
 
-    // 回答用のテンキーに符号が無いため、引き算の答えは負になってはならない。
+    // 回答用のテンキーに符号が無いため、答えは負になってはならない。
     // 1問だけでは偶然通るので、多数のseedで不変条件が保たれることを確かめる。
     @Test
-    fun `引き算の答えが負にならない`() {
-        repeat(500) { seed ->
-            val q = onlyType(GameType.ARITHMETIC, Random(seed)) as GameQuestion.Arithmetic
-            val answer = q.correctAnswer.toInt()
-            assertTrue("seed=$seed で答えが負になった: $q", answer >= 0)
-            if (!q.isAddition) {
-                assertTrue("seed=$seed で左辺が右辺より小さい: $q", q.left >= q.right)
+    fun `計算の答えが負にならない`() {
+        for (q in manyArithmetic()) {
+            assertTrue("答えが負になった: $q", q.correctAnswer.toInt() >= 0)
+            if (q.operator == ArithmeticOperator.MINUS) {
+                assertTrue("左辺が右辺より小さい: $q", q.left >= q.right)
             }
+        }
+    }
+
+    // 毎回ちがう種類が出ることが慣れへの対策になる（docs/SPEC.md「なぜ種類を増やすのか」）
+    @Test
+    fun `前の問題と同じ種類は続けて出さない`() {
+        val allowed = setOf(GameType.ARITHMETIC, GameType.TRANSCRIBE, GameType.COLOR_WORD)
+        repeat(300) { seed ->
+            for (previous in allowed) {
+                val q = generateGameQuestion(Random(seed), allowed, previousType = previous)
+                assertNotEquals("seed=$seed", previous, q.type)
+            }
+        }
+    }
+
+    @Test
+    fun `出題できる種類が1つだけなら同じ種類を続けて出す`() {
+        repeat(20) { seed ->
+            val q = generateGameQuestion(Random(seed), setOf(GameType.COLOR_WORD), previousType = GameType.COLOR_WORD)
+            assertEquals(GameType.COLOR_WORD, q.type)
+        }
+    }
+
+    @Test
+    fun `前の種類が出題できる種類に無ければそのまま選ぶ`() {
+        val q = generateGameQuestion(Random(1), setOf(GameType.TRANSCRIBE), previousType = GameType.SHAKE_DEVICE)
+        assertEquals(GameType.TRANSCRIBE, q.type)
+    }
+
+    // SPEC「長さが伸びる」。同じ鳴動の中で問題が進むほど1つずつ伸び、セルの数9で止まる
+    @Test
+    fun `光った順を再現の長さは問題が進むほど伸びて9で止まる`() {
+        assertEquals(5, sequenceRecallLength(0))
+        assertEquals(6, sequenceRecallLength(1))
+        assertEquals(7, sequenceRecallLength(2))
+        assertEquals(9, sequenceRecallLength(4))
+        assertEquals(9, sequenceRecallLength(10))
+    }
+
+    @Test
+    fun `光った順を再現は問題番号に応じた長さで重複の無い並びを作る`() {
+        for (index in 0..6) {
+            val q = generateGameQuestion(Random(index), setOf(GameType.SEQUENCE_RECALL), questionIndex = index)
+                as GameQuestion.SequenceRecall
+            val expectedLength = minOf(5 + index, 9)
+            assertEquals(expectedLength, q.sequence.size)
+            assertEquals(expectedLength, q.sequence.toSet().size)
+            assertTrue(q.sequence.all { it in 1..9 })
         }
     }
 }
