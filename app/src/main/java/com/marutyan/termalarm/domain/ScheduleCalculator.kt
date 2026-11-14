@@ -181,14 +181,16 @@ fun skipOngoingOneShotSession(schedule: AlarmSchedule, now: ZonedDateTime): Alar
 /**
  * 保存しようとしているタームに、一回きりのタームを翌日から鳴らす規則（[skipOngoingOneShotSession]）を当てる。
  * beforeは保存済みの内容で、新規作成ならnull。
- * 当てるのは、新規作成・オフからオンへの切り替え・開始か終了の時刻を変えた保存だけにする。
+ * 当てるのは、新規作成・オフからオンへの切り替え・開始か終了の時刻を変えた保存・曜日の指定を外して一回きりにした保存だけにする。
+ * 曜日を外した保存は、一回きりのタームとして新しく始まるため、作ったときと同じく今日の残りの回を鳴らさない。
  * すでにオンのタームの他の項目だけを変えた保存に当てると、鳴っている最中のタームを止めてしまう。
  */
 fun withOneShotStartRule(before: AlarmSchedule?, edited: AlarmSchedule, now: ZonedDateTime): AlarmSchedule {
     val startsAnew = before == null ||
         (!before.enabled && edited.enabled) ||
         before.startMinutes != edited.startMinutes ||
-        before.endMinutes != edited.endMinutes
+        before.endMinutes != edited.endMinutes ||
+        (before.repeatDays.isNotEmpty() && edited.repeatDays.isEmpty())
     return if (startsAnew) skipOngoingOneShotSession(edited, now) else edited
 }
 

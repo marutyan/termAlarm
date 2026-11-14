@@ -186,6 +186,24 @@ class OneShotTermTest {
     }
 
     @Test
+    fun `曜日を外して一回きりにした保存では翌日からにする`() {
+        val now = at(19, 0)
+        val weekly = oneShot().copy(repeatDays = setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY))
+        val edited = withOneShotStartRule(weekly, oneShot(), now)
+        assertEquals(now.toLocalDate(), edited.skippedSessionStart)
+        assertEquals(at(18, 55).plusDays(1), nextTrigger(edited, now))
+        // 範囲の外で外した場合は、今日の回が残っていないので変えない
+        assertNull(withOneShotStartRule(weekly, oneShot(), at(19, 30)).skippedSessionStart)
+    }
+
+    @Test
+    fun `曜日を付け替えるだけの保存では鳴っている今日の分を止めない`() {
+        val weekly = oneShot().copy(repeatDays = setOf(DayOfWeek.MONDAY))
+        val more = weekly.copy(repeatDays = setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY))
+        assertEquals(more, withOneShotStartRule(weekly, more, at(19, 0)))
+    }
+
+    @Test
     fun `オンのまま時刻以外を変えた保存では鳴っている今日の分を止めない`() {
         val now = at(19, 0)
         val relabeled = oneShot().copy(label = "朝")

@@ -181,7 +181,7 @@ object AlarmScheduler {
     /**
      * タームの内容を保存し、予約もそれに合わせる。
      * 時刻・間隔・曜日のどれが変わっても、次に鳴る回は変わりうる。
-     * オンにした保存と時刻を変えた保存では、一回きりのタームが範囲の途中なら翌日から鳴らす（[withOneShotStartRule]）。
+     * オンにした保存、時刻を変えた保存、曜日をすべて外した保存では、一回きりのタームが範囲の途中なら翌日から鳴らす（[withOneShotStartRule]）。
      */
     suspend fun updateSchedule(context: Context, schedule: AlarmSchedule) {
         val repo = repository(context)
