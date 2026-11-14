@@ -36,6 +36,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
@@ -88,18 +91,21 @@ private val EDIT_TIME_SWITCH_MIN_GAP = 12.dp
 /**
  * 編集画面の大きな時刻の文字。押すと時刻を選ぶダイアログを開く。
  * 開始・終了・通常アラームの1つの時刻で同じ見た目にするためにまとめる。
+ * 数字だけではどの時刻か分からないため、[contentDescription]を読み上げる名前にする。
  */
 @Composable
-internal fun EditTimeText(text: String, onClick: () -> Unit) {
+internal fun EditTimeText(text: String, contentDescription: String, onClick: () -> Unit) {
     Text(
         text = text,
         style = EDIT_TIME_TEXT_STYLE,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
+            .semantics { this.contentDescription = contentDescription }
             .clip(RoundedCornerShape(8.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
+                role = Role.Button,
                 onClick = onClick,
             )
             .padding(horizontal = EDIT_TIME_TEXT_HORIZONTAL_PADDING, vertical = 2.dp),
@@ -180,19 +186,23 @@ internal fun EditTimeRow(
             )
         }
 
-        val enabledSwitch = @Composable {
-            TermAlarmSwitch(
-                checked = enabled,
-                onCheckedChange = onEnabledChange,
-                offTrackColor = MaterialTheme.colorScheme.outlineVariant,
-                animated = true,
-            )
-        }
+        // 数字だけではどの時刻か分からないため、読み上げる名前を付ける
+        val startDescription = stringResource(
+            if (isSingleAlarm) R.string.alarm_edit_time_description else R.string.term_edit_start_time_description,
+            startText,
+        )
+        val endDescription = stringResource(R.string.term_edit_end_time_description, endText)
+        // スイッチの名前。横に並べるときは読み上げ名に、別の行へ移すときは見える説明の文字に使う
+        val enabledLabel = stringResource(
+            if (isSingleAlarm) R.string.alarm_edit_enabled_label else R.string.term_edit_enabled_label,
+        )
         val dash = @Composable {
+            // 前後の時刻を「開始時刻」「終了時刻」と読むため、区切りの記号は読ませない
             Text(
                 text = "–",
                 fontSize = EDIT_TIME_DASH_FONT_SIZE,
                 color = MaterialTheme.customColors.subtleText,
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
 
@@ -202,10 +212,10 @@ internal fun EditTimeRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(EDIT_TIME_RANGE_GAP),
             ) {
-                EditTimeText(text = startText, onClick = onStartClick)
+                EditTimeText(text = startText, contentDescription = startDescription, onClick = onStartClick)
                 if (!isSingleAlarm) {
                     dash()
-                    EditTimeText(text = endText, onClick = onEndClick)
+                    EditTimeText(text = endText, contentDescription = endDescription, onClick = onEndClick)
                 }
             }
         }
@@ -218,7 +228,14 @@ internal fun EditTimeRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 timeRange()
-                enabledSwitch()
+                // 絵だけでは何のスイッチか分からないため、読み上げる名前を付ける
+                TermAlarmSwitch(
+                    checked = enabled,
+                    onCheckedChange = onEnabledChange,
+                    modifier = Modifier.semantics { contentDescription = enabledLabel },
+                    offTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                    animated = true,
+                )
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -228,29 +245,41 @@ internal fun EditTimeRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(EDIT_TIME_RANGE_GAP),
                     ) {
-                        EditTimeText(text = startText, onClick = onStartClick)
+                        EditTimeText(text = startText, contentDescription = startDescription, onClick = onStartClick)
                         dash()
                     }
-                    EditTimeText(text = endText, onClick = onEndClick)
+                    EditTimeText(text = endText, contentDescription = endDescription, onClick = onEndClick)
                 } else {
                     timeRange()
                 }
 
-                // スイッチだけを別の行へ移すと何の切り替えか分からないため、説明の文字を付ける
+                // スイッチだけを別の行へ移すと何の切り替えか分からないため、説明の文字を付ける。
+                // 説明とスイッチを1つの切り替えとして読ませるため、行全体で切り替えを受け持つ
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = enabled,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(),
+                            role = Role.Switch,
+                            onValueChange = onEnabledChange,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(EDIT_TIME_SWITCH_MIN_GAP),
                 ) {
                     Text(
-                        text = stringResource(
-                            if (isSingleAlarm) R.string.alarm_edit_enabled_label else R.string.term_edit_enabled_label,
-                        ),
+                        text = enabledLabel,
                         fontSize = 15.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
-                    enabledSwitch()
+                    TermAlarmSwitch(
+                        checked = enabled,
+                        onCheckedChange = null,
+                        offTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                        animated = true,
+                    )
                 }
             }
         }
@@ -527,6 +556,7 @@ internal fun EditPillButton(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
+                role = Role.Button,
                 onClick = onClick,
             )
             .padding(horizontal = horizontalPadding),

@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -152,142 +154,152 @@ fun IntervalEditDialog(
                         )
                     }
 
-                    // 「等間隔」と「加速」の選択ボタン（高さ44dp）
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // 中身。大きい文字で高さが足りないときはこの部分だけを送れるようにし、下のボタン行の高さを残す。
+                    // weightが無いと中身が高さを使い切り、ボタンが押せなくなる
+                    Column(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .fillMaxWidth()
-                            .padding(horizontal = 22.dp),
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        IntervalModeButton(
-                            text = stringResource(R.string.term_edit_interval_constant),
-                            selected = !isVariable,
-                            onClick = { isVariable = false },
-                        )
-                        IntervalModeButton(
-                            text = stringResource(R.string.term_edit_interval_accelerate),
-                            selected = isVariable,
-                            onClick = { isVariable = true },
-                        )
-                    }
-
-                    // 分数設定カード
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 22.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        // 「等間隔」と「加速」の選択ボタン（高さ44dp）
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 22.dp),
                         ) {
-                            if (isVariable) {
-                                // 加速時の開始・終了の分数指定ボックス
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Bottom,
-                                ) {
-                                    IntervalSideBox(
-                                        label = stringResource(R.string.term_edit_interval_start),
-                                        minutes = startInterval,
-                                        selected = editingStartSide,
-                                        onClick = { editingStartSide = true },
-                                        horizontalAlignment = Alignment.Start,
-                                    )
+                            IntervalModeButton(
+                                text = stringResource(R.string.term_edit_interval_constant),
+                                selected = !isVariable,
+                                onClick = { isVariable = false },
+                            )
+                            IntervalModeButton(
+                                text = stringResource(R.string.term_edit_interval_accelerate),
+                                selected = isVariable,
+                                onClick = { isVariable = true },
+                            )
+                        }
 
-                                    // 矢印アイコン
-                                    Box(
-                                        modifier = Modifier.padding(bottom = 10.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = TermArrowRightIcon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-
-                                    IntervalSideBox(
-                                        label = stringResource(R.string.term_edit_interval_end),
-                                        minutes = endInterval,
-                                        selected = !editingStartSide,
-                                        onClick = { editingStartSide = false },
-                                        horizontalAlignment = Alignment.End,
-                                    )
-                                }
-                            }
-
-                            // 分数のボタン（1・3・5 ／ 10・15・他）。幅によらず3列2行で、幅を等分する。
-                            // nullは「他」の位置を表す
-                            Column(verticalArrangement = Arrangement.spacedBy(INTERVAL_CHIP_GAP)) {
-                                (INTERVAL_PRESETS_MINUTES + null).chunked(INTERVAL_CHIP_COLUMNS).forEach { rowItems ->
+                        // 分数設定カード
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 22.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (isVariable) {
+                                    // 加速時の開始・終了の分数指定ボックス
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(INTERVAL_CHIP_GAP),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Bottom,
                                     ) {
-                                        rowItems.forEach { preset ->
-                                            if (preset != null) {
-                                                IntervalChip(
-                                                    text = preset.toString(),
-                                                    selected = currentEditingValue == preset,
-                                                    // 既定値のチップは選ぶと主役の色で塗りつぶす
-                                                    selectedColor = MaterialTheme.colorScheme.primary,
-                                                    selectedTextColor = MaterialTheme.colorScheme.onPrimary,
-                                                    onClick = { applyInterval(preset) },
-                                                )
-                                            } else {
-                                                // 「他」チップ。既定値以外の間隔のとき選ばれている見た目にする
-                                                IntervalChip(
-                                                    text = stringResource(R.string.term_edit_interval_other),
-                                                    selected = currentEditingValue !in INTERVAL_PRESETS_MINUTES,
-                                                    selectedColor = MaterialTheme.colorScheme.primaryContainer,
-                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                                    onClick = { showCustomIntervalDialog = true },
-                                                )
+                                        IntervalSideBox(
+                                            label = stringResource(R.string.term_edit_interval_start),
+                                            minutes = startInterval,
+                                            selected = editingStartSide,
+                                            onClick = { editingStartSide = true },
+                                            horizontalAlignment = Alignment.Start,
+                                        )
+
+                                        // 矢印アイコン
+                                        Box(
+                                            modifier = Modifier.padding(bottom = 10.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = TermArrowRightIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+
+                                        IntervalSideBox(
+                                            label = stringResource(R.string.term_edit_interval_end),
+                                            minutes = endInterval,
+                                            selected = !editingStartSide,
+                                            onClick = { editingStartSide = false },
+                                            horizontalAlignment = Alignment.End,
+                                        )
+                                    }
+                                }
+
+                                // 分数のボタン（1・3・5 ／ 10・15・他）。幅によらず3列2行で、幅を等分する。
+                                // nullは「他」の位置を表す
+                                Column(verticalArrangement = Arrangement.spacedBy(INTERVAL_CHIP_GAP)) {
+                                    (INTERVAL_PRESETS_MINUTES + null).chunked(INTERVAL_CHIP_COLUMNS).forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(INTERVAL_CHIP_GAP),
+                                        ) {
+                                            rowItems.forEach { preset ->
+                                                if (preset != null) {
+                                                    IntervalChip(
+                                                        text = preset.toString(),
+                                                        selected = currentEditingValue == preset,
+                                                        // 既定値のチップは選ぶと主役の色で塗りつぶす
+                                                        selectedColor = MaterialTheme.colorScheme.primary,
+                                                        selectedTextColor = MaterialTheme.colorScheme.onPrimary,
+                                                        onClick = { applyInterval(preset) },
+                                                    )
+                                                } else {
+                                                    // 「他」チップ。既定値以外の間隔のとき選ばれている見た目にする
+                                                    IntervalChip(
+                                                        text = stringResource(R.string.term_edit_interval_other),
+                                                        selected = currentEditingValue !in INTERVAL_PRESETS_MINUTES,
+                                                        selectedColor = MaterialTheme.colorScheme.primaryContainer,
+                                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                        onClick = { showCustomIntervalDialog = true },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // 実際に鳴る時刻と回数のプレビュー（1行で収める）
-                    Column(
-                        modifier = Modifier.padding(horizontal = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = timesString,
-                            fontSize = 13.sp,
-                            fontFamily = ibmPlexMonoFontFamily(400),
-                            lineHeight = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = if (isVariable) {
-                                stringResource(R.string.term_edit_interval_accelerate_note, count)
-                            } else {
-                                stringResource(R.string.term_edit_interval_constant_note, count)
-                            },
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (isTooLarge) {
+                        // 実際に鳴る時刻と回数のプレビュー（1行で収める）
+                        Column(
+                            modifier = Modifier.padding(horizontal = 22.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Text(
-                                text = stringResource(R.string.term_edit_error_interval_too_large),
+                                text = timesString,
                                 fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.error,
+                                fontFamily = ibmPlexMonoFontFamily(400),
+                                lineHeight = 18.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Text(
+                                text = if (isVariable) {
+                                    stringResource(R.string.term_edit_interval_accelerate_note, count)
+                                } else {
+                                    stringResource(R.string.term_edit_interval_constant_note, count)
+                                },
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (isTooLarge) {
+                                Text(
+                                    text = stringResource(R.string.term_edit_error_interval_too_large),
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     }
 
@@ -328,7 +340,7 @@ private fun RowScope.IntervalModeButton(text: String, selected: Boolean, onClick
         unselectedBorderColor = MaterialTheme.colorScheme.outlineVariant,
         modifier = Modifier
             .weight(1f)
-            .height(44.dp),
+            .heightIn(min = 44.dp),
     ) {
         Text(
             text = text,
@@ -394,7 +406,7 @@ private const val INTERVAL_CHIP_COLUMNS = 3
 /** 間隔のチップどうしの縦横の隙間。枠のある押せるもの同士の間隔12dp以上（docs/SPEC.md）を保つ。 */
 private val INTERVAL_CHIP_GAP = 12.dp
 
-/** 間隔のチップの高さ。押せる範囲44dp以上を保つ。 */
+/** 間隔のチップの最小の高さ。押せる範囲44dp以上を保ち、文字が大きいときは伸ばす。 */
 private val INTERVAL_CHIP_HEIGHT = 44.dp
 
 /** 間隔のチップ。幅は行の中で等分する。既定値のチップと「他」で、選ばれたときの塗り方だけが違う。 */
@@ -415,7 +427,7 @@ private fun RowScope.IntervalChip(
         unselectedBorderColor = MaterialTheme.colorScheme.outlineVariant,
         modifier = Modifier
             .weight(1f)
-            .height(INTERVAL_CHIP_HEIGHT),
+            .heightIn(min = INTERVAL_CHIP_HEIGHT),
     ) {
         Text(
             text = text,

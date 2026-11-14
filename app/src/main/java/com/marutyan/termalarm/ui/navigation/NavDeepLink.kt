@@ -43,16 +43,26 @@ internal fun parseDeepLinkTab(name: String): DeepLinkTab? = when (name) {
 }
 
 /**
+ * 起動時に開く先を、タブ名と、通常アラームの編集シートを開くかどうかから決める。
+ * 通常アラームの編集シートはそのタブの上に開くため、タブ名より優先して通常アラームのタブへ移る。
+ * 保存後にシートを閉じたとき、作ったアラームが並ぶ一覧に戻れるようにするため。
+ */
+internal fun deepLinkStartTab(tabName: String?, opensStandardAlarmEdit: Boolean): DeepLinkTab? = when {
+    opensStandardAlarmEdit -> DeepLinkTab.Tab(NavItem.STANDARD_ALARM)
+    tabName != null -> parseDeepLinkTab(tabName)
+    else -> null
+}
+
+/**
  * 起動Intentから開くタブを読み、読んだら消す。
  * 消さないと、画面を回転してActivityが作り直されるたびに同じタブへ移し直してしまう。
- * 編集シートを開くディープリンクがある場合は、ホームの上にシートを重ねるためタブは移らない。
+ * 通常アラームの編集シートの指定は、開いた先のタブが[consumeDeepLinkEditTarget]で読んで消すため、ここでは消さない。
  */
 internal fun consumeDeepLinkTab(activity: Activity?): DeepLinkTab? {
     val intent = activity?.intent ?: return null
-    val name = intent.getStringExtra(EXTRA_DEEPLINK_TAB) ?: return null
+    val name = intent.getStringExtra(EXTRA_DEEPLINK_TAB)
     intent.removeExtra(EXTRA_DEEPLINK_TAB)
-    if (intent.hasExtra(EXTRA_DEEPLINK_ALARM_ID)) return null
-    return parseDeepLinkTab(name)
+    return deepLinkStartTab(name, opensStandardAlarmEdit = intent.hasExtra(EXTRA_DEEPLINK_STANDARD_ALARM_ID))
 }
 
 // 鳴動画面の「タームを終了」から来たときに、そのとき鳴っていた回の時刻と二度寝チェックかを渡すextra。
@@ -118,13 +128,13 @@ internal fun consumeDeepLinkEndTermId(activity: Activity?): Long? {
 }
 
 /**
- * 起動Intentから、開く編集シートの対象を読み、読んだら消す。
+ * 起動Intentから、通常アラームのタブで開く編集シートの対象を読み、読んだら消す。
  * 値が-1なら新規作成、0以上ならそのidの編集。指定が無ければnull。
  */
 internal fun consumeDeepLinkEditTarget(activity: Activity?): EditTarget? {
     val intent = activity?.intent ?: return null
-    if (!intent.hasExtra(EXTRA_DEEPLINK_ALARM_ID)) return null
-    val id = intent.getLongExtra(EXTRA_DEEPLINK_ALARM_ID, -1L)
-    intent.removeExtra(EXTRA_DEEPLINK_ALARM_ID)
+    if (!intent.hasExtra(EXTRA_DEEPLINK_STANDARD_ALARM_ID)) return null
+    val id = intent.getLongExtra(EXTRA_DEEPLINK_STANDARD_ALARM_ID, -1L)
+    intent.removeExtra(EXTRA_DEEPLINK_STANDARD_ALARM_ID)
     return EditTarget(alarmId = id.takeIf { it >= 0 })
 }

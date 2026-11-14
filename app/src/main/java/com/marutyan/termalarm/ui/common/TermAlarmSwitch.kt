@@ -35,6 +35,8 @@ private val SWITCH_TRACK_PADDING = 3.dp
  * デザインに合わせた小さなスイッチ。ホーム・アラーム・編集の3画面で、大きさと配色だけ変えて使う。
  * 見た目は枠と丸いつまみだけで、オンとオフの状態はTalkBackへスイッチとして伝える。
  *
+ * @param onCheckedChange 押されたときに呼ぶ。nullなら押せる範囲を持たない見た目だけのスイッチになり、
+ *   行全体を1つの切り替えとして読ませたいとき、その行の側で切り替えを受け持つために使う。
  * @param trackWidth 枠の幅。
  * @param trackHeight 枠の高さ。つまみの直径は高さから上下の余白を引いた値。
  * @param touchSize 押せる範囲の一辺。見た目より広く取り、指で狙いやすくする。
@@ -44,7 +46,7 @@ private val SWITCH_TRACK_PADDING = 3.dp
 @Composable
 fun TermAlarmSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     trackWidth: Dp = 44.dp,
     trackHeight: Dp = 26.dp,
@@ -71,16 +73,21 @@ fun TermAlarmSwitch(
         label = "switchThumbOffset",
     )
 
+    val toggleModifier = if (onCheckedChange != null) {
+        Modifier.toggleable(
+            value = checked,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = ripple(bounded = false, radius = touchSize / 2),
+            role = Role.Switch,
+            onValueChange = onCheckedChange,
+        )
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .size(touchSize)
-            .toggleable(
-                value = checked,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = touchSize / 2),
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            ),
+            .then(toggleModifier),
         contentAlignment = Alignment.Center,
     ) {
         Box(

@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -325,10 +328,11 @@ private fun ColumnScope.ConfigContent(
     }
 
     Spacer(Modifier.height(16.dp))
+    // 高さは最低52dpにとどめ、大きい文字のときは文字に合わせて伸ばす。固定すると文字の上下が切れる
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 52.dp)
             .background(NavyPrimary, RoundedCornerShape(26.dp))
             .clickable {
                 onDecide(
@@ -465,24 +469,27 @@ private fun ColorChoice(
             .size(48.dp)
             .background(color, CircleShape)
             .border(if (selected) 3.dp else 1.dp, if (selected) NavyPrimary else NavyOutline, CircleShape)
-            .clickable(onClick = onClick)
+            // 選ばれているかを読み上げに伝えるため、選択の状態を持つラジオボタンとして扱う
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .then(semanticsModifier),
     )
 }
 
 /**
  * 背景、書体、太さの選択肢ボタン。
- * タップ可能な領域（高さ48dp）を確保し、選択状態を色と枠線で表すために用いる。
+ * タップ可能な領域（高さ48dp以上）を確保し、選択状態を色と枠線で表すために用いる。
+ * 選ばれているかを読み上げに伝えるため、選択の状態を持つラジオボタンとして扱う。
  * 複数の選択肢から1つを選ばせるボタングループの各要素を表示する役割を持つ。
  */
 @Composable
 private fun ChoiceButton(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(48.dp)
+            // 大きい文字のときは文字に合わせて伸ばす。固定すると文字の上下が切れる
+            .heightIn(min = 48.dp)
             .background(if (selected) NavySurfaceContainer else NavySurface, RoundedCornerShape(12.dp))
             .border(1.dp, if (selected) NavyPrimary else NavyOutline, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(text = text, color = if (selected) NavyPrimary else NavySubtleText, fontSize = 14.sp)

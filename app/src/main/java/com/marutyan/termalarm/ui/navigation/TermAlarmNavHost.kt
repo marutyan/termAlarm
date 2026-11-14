@@ -83,9 +83,10 @@ private val SUB_SCREEN_ROUTES =
     setOf(ROUTE_SETTINGS, ROUTE_GAME_LIST, ROUTE_ABOUT, ROUTE_PRIVACY)
 private const val ARG_ALARM_ID = "alarmId"
 
-// SET_ALARM等の外部インテントを受けたAlarmIntentActivity(ui.intent)がMainActivity起動時に付ける拡張。
-// 値が-1なら新規作成、0以上ならそのidの編集シートをホーム画面上で開く。他パッケージから参照するためpublic。
-const val EXTRA_DEEPLINK_ALARM_ID = "com.marutyan.termalarm.ui.EXTRA_DEEPLINK_ALARM_ID"
+// SET_ALARMを受けたAlarmIntentActivity(ui.intent)がMainActivity起動時に付ける拡張。
+// 値が-1なら通常アラームの新規作成、0以上ならそのidの通常アラームの編集シートを、通常アラームのタブで開く。
+// SET_ALARMは単発の通常アラームを作る受け口のため(docs/SPEC.md「外部からの受け口」)。他パッケージから参照するためpublic。
+const val EXTRA_DEEPLINK_STANDARD_ALARM_ID = "com.marutyan.termalarm.ui.EXTRA_DEEPLINK_STANDARD_ALARM_ID"
 
 // どの画面を開いた状態で始めるかを指定する拡張。タイマーの通知から開いたときにタイマー画面が出るようにするために使う。
 const val EXTRA_DEEPLINK_TAB = "com.marutyan.termalarm.ui.EXTRA_DEEPLINK_TAB"
@@ -192,9 +193,7 @@ fun TermAlarmNavHost(
                     var termEndAlarmId by rememberSaveable {
                         mutableStateOf(consumeDeepLinkEndTermId(activity))
                     }
-                    var editTarget by rememberSaveable(stateSaver = EditTargetSaver) {
-                        mutableStateOf(consumeDeepLinkEditTarget(activity))
-                    }
+                    var editTarget by rememberSaveable(stateSaver = EditTargetSaver) { mutableStateOf<EditTarget?>(null) }
 
                     HomeScreen(
                         viewModel = viewModel,
@@ -260,7 +259,11 @@ fun TermAlarmNavHost(
                 // 2. 通常アラーム画面
                 composable(NavItem.STANDARD_ALARM.route) {
                     val viewModel: AlarmsViewModel = viewModel(factory = AlarmsViewModelFactory(repository, scheduleStore))
-                    var editTarget by rememberSaveable(stateSaver = EditTargetSaver) { mutableStateOf<EditTarget?>(null) }
+                    // 回転しても開いたままにするため、rememberSaveableで持つ。
+                    // 初期値はSET_ALARMのディープリンクから一度だけ読み、読んだら消す
+                    var editTarget by rememberSaveable(stateSaver = EditTargetSaver) {
+                        mutableStateOf(consumeDeepLinkEditTarget(context as? Activity))
+                    }
 
                     AlarmsScreen(
                         viewModel = viewModel,

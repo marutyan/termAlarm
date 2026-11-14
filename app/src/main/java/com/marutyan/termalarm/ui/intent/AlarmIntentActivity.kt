@@ -10,7 +10,7 @@ import com.marutyan.termalarm.alarm.AlarmScheduler
 import com.marutyan.termalarm.alarm.RingingActivity
 import com.marutyan.termalarm.alarm.RingingService
 import com.marutyan.termalarm.domain.AlarmSchedule
-import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_ALARM_ID
+import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_STANDARD_ALARM_ID
 import java.time.DayOfWeek
 import java.util.Calendar
 import kotlinx.coroutines.launch
@@ -57,9 +57,9 @@ class AlarmIntentActivity : ComponentActivity() {
         finish()
     }
 
-    // SET_ALARMを処理する。時刻の指定が無ければ編集画面を開く(純正と同じ挙動)。
+    // SET_ALARMを処理する。時刻の指定が無ければ通常アラームの新規作成画面を開く(純正と同じ挙動)。
     // 時刻があれば開始==終了の単発アラームとして保存し、EXTRA_SKIP_UIがtrueなら画面を出さず終了、
-    // falseなら保存した内容を確認・編集できるよう編集画面を開く(docs/SPEC.md「SET_ALARMの扱い」)
+    // falseなら保存した内容を確認・編集できるよう通常アラームの編集画面を開く(docs/SPEC.md「外部からの受け口」)
     private fun handleSetAlarm(intent: Intent) {
         if (!intent.hasExtra(AlarmClock.EXTRA_HOUR)) {
             openMain(deepLinkAlarmId = NEW_ALARM_ID)
@@ -97,11 +97,12 @@ class AlarmIntentActivity : ComponentActivity() {
     }
 
     // MainActivityを起動してこの透明なActivityを終える。deepLinkAlarmIdがnullなら通常起動(一覧)、
-    // NEW_ALARM_IDなら新規作成画面、0以上ならそのidの編集画面へ直接遷移する(TermAlarmNavHost側で解釈する)
+    // NEW_ALARM_IDなら通常アラームの新規作成画面、0以上ならそのidの通常アラームの編集画面を、
+    // 通常アラームのタブで開く(TermAlarmNavHost側で解釈する)
     private fun openMain(deepLinkAlarmId: Long?) {
         startActivity(
             Intent(this, MainActivity::class.java).apply {
-                if (deepLinkAlarmId != null) putExtra(EXTRA_DEEPLINK_ALARM_ID, deepLinkAlarmId)
+                if (deepLinkAlarmId != null) putExtra(EXTRA_DEEPLINK_STANDARD_ALARM_ID, deepLinkAlarmId)
             },
         )
         finish()

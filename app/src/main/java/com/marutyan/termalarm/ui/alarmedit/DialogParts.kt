@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,13 +91,15 @@ internal fun CancelDecideButtons(
         horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.End),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 高さは最低44dpにとどめ、大きい文字のときは文字に合わせて伸ばす。固定すると文字の上下が切れる
         Box(
             modifier = Modifier
-                .height(44.dp)
+                .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(),
+                    role = Role.Button,
                     onClick = onCancel,
                 )
                 .padding(horizontal = 20.dp),
@@ -112,7 +114,7 @@ internal fun CancelDecideButtons(
 
         Box(
             modifier = Modifier
-                .height(44.dp)
+                .heightIn(min = 44.dp)
                 .alpha(if (decideEnabled) 1f else DISABLED_ALPHA)
                 .clip(RoundedCornerShape(22.dp))
                 .background(MaterialTheme.colorScheme.primary)
@@ -120,6 +122,7 @@ internal fun CancelDecideButtons(
                     enabled = decideEnabled,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(),
+                    role = Role.Button,
                     onClick = onDecide,
                 )
                 .padding(horizontal = 24.dp),
