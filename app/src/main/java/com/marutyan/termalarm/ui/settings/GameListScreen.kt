@@ -1,11 +1,14 @@
 package com.marutyan.termalarm.ui.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -35,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -88,6 +92,7 @@ fun GameListScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val enabledGames = settings.enabledGames
+    val context = LocalContext.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     Column(
@@ -148,7 +153,7 @@ fun GameListScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 GAME_ITEMS.forEachIndexed { index, item ->
                     val isSensorAvailable = isGameAvailableOnDevice(item.type, hasShakeSensor)
-                    // 出題できる最後の1つは外させない。押しても何も変えず、見た目もそのままにする
+                    // 出題できる最後の1つは外させない。押しても選択は変えず、外せない理由をToastで知らせる
                     val canToggle = canToggleGame(enabledGames, item.type, hasShakeSensor)
 
                     GameItemRow(
@@ -160,6 +165,9 @@ fun GameListScreen(
                         onClick = {
                             if (canToggle) {
                                 viewModel.toggleGame(item.type, hasShakeSensor)
+                            } else {
+                                // この端末で選べない行は押せないため、ここへ来るのは最後の1つを外そうとしたときだけ
+                                Toast.makeText(context, R.string.game_list_last_one_toast, Toast.LENGTH_SHORT).show()
                             }
                         },
                     )
@@ -174,6 +182,7 @@ fun GameListScreen(
  * チェックボックス、ゲーム名、短い補足説明を描画し、タップでトグル操作を呼び出す。
  * チェックボックスは絵で描いているため、行をtoggleableにして、読み上げにチェックの有無を伝える。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GameItemRow(
     name: String,
@@ -238,23 +247,33 @@ private fun GameItemRow(
             }
         }
 
-        // ゲーム名
-        Text(
-            text = name,
-            style = TextStyle(
-                fontSize = 14.5.sp,
-                color = textColor,
-            ),
+        // ゲーム名と補足説明。標準の文字では1行に並べ、補足を右端へ寄せる。
+        // 大きい文字で入りきらないときだけ補足を次の行へ送り、名前が潰れないようにする。
+        // 名前にweightを付けると、折り返しの判定で最小の幅として扱われ、今までどおり潰れてしまうため付けない
+        FlowRow(
             modifier = Modifier.weight(1f),
-        )
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            // ゲーム名。右の余白は、1行に並んだときの補足との間隔(以前の13dp)を保つため
+            Text(
+                text = name,
+                style = TextStyle(
+                    fontSize = 14.5.sp,
+                    color = textColor,
+                ),
+                modifier = Modifier.padding(end = 13.dp),
+            )
 
-        // 補足説明
-        Text(
-            text = note,
-            style = TextStyle(
-                fontSize = 13.sp,
-                color = if (isEnabled) subtleTextColor else subtleTextColor.copy(alpha = 0.4f),
-            ),
-        )
+            // 補足説明
+            Text(
+                text = note,
+                style = TextStyle(
+                    fontSize = 13.sp,
+                    color = if (isEnabled) subtleTextColor else subtleTextColor.copy(alpha = 0.4f),
+                ),
+            )
+        }
     }
 }

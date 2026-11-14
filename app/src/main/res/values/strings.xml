@@ -87,6 +87,15 @@
     <string name="vibration_title">バイブレーション</string>
     <string name="delete_alarm">このアラームを削除</string>
     <string name="delete_alarm_confirm_message">このアラームを削除します。この操作は元に戻せません。</string>
+    <!-- タームの削除確認。画面の文言は「ターム」で揃えるため、通常アラームと分ける -->
+    <string name="delete_term">このタームを削除</string>
+    <string name="delete_term_confirm_message">このタームを削除します。この操作は元に戻せません。</string>
+    <!-- 編集画面の時刻とスイッチの読み上げ名。数字や絵だけでは何を指すか分からないため付ける -->
+    <string name="term_edit_start_time_description">開始時刻 %1$s</string>
+    <string name="term_edit_end_time_description">終了時刻 %1$s</string>
+    <string name="alarm_edit_time_description">アラームの時刻 %1$s</string>
+    <string name="term_edit_enabled_switch_description">このタームを使う</string>
+    <string name="alarm_edit_enabled_switch_description">このアラームを使う</string>
 
     <!-- 新ターム編集画面 -->
     <string name="term_edit_interval_label">間隔</string>
@@ -308,6 +317,8 @@
     <string name="game_note_color_word">文字の色を回答</string>
     <string name="game_note_shake_device">軽い</string>
     <string name="game_note_walk">30歩</string>
+    <!-- 最後の1つを外そうとしたときに出す案内。何も起きないと外せない理由が分からないため -->
+    <string name="game_list_last_one_toast">ミッションが1つも出せなくなるため、外せません</string>
     <!-- ウィジェットの概要説明。ホーム画面のウィジェット一覧で機能と表示内容をユーザーに示すために必要 -->
     <string name="widget_description">時刻と次の鳴動を出す時計</string>
 

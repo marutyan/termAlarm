@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +60,10 @@ private val DAY_CIRCLE_IDEAL_SIZE = 44.dp
 /**
  * 編集画面の大きな時刻の文字。押すと時刻を選ぶダイアログを開く。
  * 開始・終了・通常アラームの1つの時刻で同じ見た目にするためにまとめる。
+ * 数字だけではどの時刻か分からないため、[contentDescription]を読み上げる名前にする。
  */
 @Composable
-internal fun EditTimeText(text: String, onClick: () -> Unit) {
+internal fun EditTimeText(text: String, contentDescription: String, onClick: () -> Unit) {
     Text(
         text = text,
         style = TextStyle(
@@ -72,10 +75,12 @@ internal fun EditTimeText(text: String, onClick: () -> Unit) {
         ),
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
+            .semantics { this.contentDescription = contentDescription }
             .clip(RoundedCornerShape(8.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
+                role = Role.Button,
                 onClick = onClick,
             )
             .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -265,6 +270,7 @@ internal fun EditPillButton(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
+                role = Role.Button,
                 onClick = onClick,
             )
             .padding(horizontal = horizontalPadding),

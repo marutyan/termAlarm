@@ -2,6 +2,7 @@ package com.marutyan.termalarm.ui.alarmedit
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -25,6 +27,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -38,6 +41,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,8 +155,10 @@ fun AlarmEditScreen(
                     val timePattern = remember { clockTimePattern(false) }
                     if (uiState.isSingleAlarm) {
                         // 通常アラーム: 時刻を1つだけ選ばせる（開始と終了へ同じ時刻を入れる）
+                        val singleText = formatClockMinutes(uiState.startMinutes, timePattern)
                         EditTimeText(
-                            text = formatClockMinutes(uiState.startMinutes, timePattern),
+                            text = singleText,
+                            contentDescription = stringResource(R.string.alarm_edit_time_description, singleText),
                             onClick = { showSinglePicker = true },
                         )
                     } else {
@@ -155,26 +166,36 @@ fun AlarmEditScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
+                            val startText = formatClockMinutes(uiState.startMinutes, timePattern)
+                            val endText = formatClockMinutes(uiState.endMinutes, timePattern)
                             EditTimeText(
-                                text = formatClockMinutes(uiState.startMinutes, timePattern),
+                                text = startText,
+                                contentDescription = stringResource(R.string.term_edit_start_time_description, startText),
                                 onClick = { showStartPicker = true },
                             )
+                            // 前後の時刻を「開始時刻」「終了時刻」と読むため、区切りの記号は読ませない
                             Text(
                                 text = "–",
                                 fontSize = 20.sp,
                                 color = MaterialTheme.customColors.subtleText,
+                                modifier = Modifier.clearAndSetSemantics {},
                             )
                             EditTimeText(
-                                text = formatClockMinutes(uiState.endMinutes, timePattern),
+                                text = endText,
+                                contentDescription = stringResource(R.string.term_edit_end_time_description, endText),
                                 onClick = { showEndPicker = true },
                             )
                         }
                     }
 
-                    // タームの有効・無効スイッチ
+                    // タームの有効・無効スイッチ。絵だけでは何のスイッチか分からないため、読み上げる名前を付ける
+                    val enabledSwitchDesc = stringResource(
+                        if (uiState.isSingleAlarm) R.string.alarm_edit_enabled_switch_description else R.string.term_edit_enabled_switch_description,
+                    )
                     TermAlarmSwitch(
                         checked = uiState.enabled,
                         onCheckedChange = viewModel::setEnabled,
+                        modifier = Modifier.semantics { contentDescription = enabledSwitchDesc },
                         offTrackColor = MaterialTheme.colorScheme.outlineVariant,
                         animated = true,
                     )
@@ -221,7 +242,8 @@ fun AlarmEditScreen(
                     }
                 }
 
-                // 4. カード1枚の二度寝チェック（58dp、左にアイコン、右に切り替え、下に説明1行）
+                // 4. カード1枚の二度寝チェック（58dp、左にアイコン、右に切り替え、下に説明1行）。
+                // 見出しと説明とスイッチを1つの切り替えとして読ませるため、行全体で切り替えを受け持つ
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
@@ -233,6 +255,13 @@ fun AlarmEditScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 58.dp)
+                            .toggleable(
+                                value = uiState.wakeCheck,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(),
+                                role = Role.Switch,
+                                onValueChange = viewModel::setWakeCheck,
+                            )
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -260,19 +289,21 @@ fun AlarmEditScreen(
                         }
                         TermAlarmSwitch(
                             checked = uiState.wakeCheck,
-                            onCheckedChange = viewModel::setWakeCheck,
+                            onCheckedChange = null,
                             offTrackColor = MaterialTheme.colorScheme.outlineVariant,
                             animated = true,
                         )
                     }
                 }
 
-                // 保存できない理由。保存ボタンの近くに出し、押しても閉じない理由が分かるようにする
+                // 保存できない理由。保存ボタンの近くに出し、押しても閉じない理由が分かるようにする。
+                // 画面を見ていない人にも伝わるよう、出たときに読み上げさせる
                 uiState.validationError?.let { error ->
                     Text(
                         text = validationErrorText(error),
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
 
@@ -391,12 +422,20 @@ fun AlarmEditScreen(
             )
         }
 
-        // 削除確認ダイアログ
+        // 削除確認ダイアログ。タームと通常アラームで呼び方を合わせる
         if (showDeleteConfirm) {
             AlertDialog(
                 onDismissRequest = { showDeleteConfirm = false },
-                title = { Text(stringResource(R.string.delete_alarm)) },
-                text = { Text(stringResource(R.string.delete_alarm_confirm_message)) },
+                title = {
+                    Text(stringResource(if (uiState.isSingleAlarm) R.string.delete_alarm else R.string.delete_term))
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            if (uiState.isSingleAlarm) R.string.delete_alarm_confirm_message else R.string.delete_term_confirm_message,
+                        ),
+                    )
+                },
                 confirmButton = {
                     TextButton(
                         onClick = {

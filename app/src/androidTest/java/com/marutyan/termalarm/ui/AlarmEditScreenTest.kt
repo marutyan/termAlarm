@@ -4,6 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTextReplacement
@@ -232,5 +236,49 @@ class AlarmEditScreenTest {
         val rootHeight = (rootBounds.bottom - rootBounds.top).value
         val ratio = sheetHeight / rootHeight
         assertTrue("シート高さ割合($ratio)が0.55以上であること", ratio >= 0.55f)
+    }
+
+    // 時刻の文字と右上のスイッチに、何を指すかの読み上げ名が付いていることを保証する
+    @Test
+    fun ターム編集の時刻とスイッチに読み上げ名がある() {
+        composeTestRule.setContent {
+            AlarmEditScreen(viewModel = remember { newEditViewModel() }, onClose = {})
+        }
+        composeTestRule.onNodeWithContentDescription("開始時刻", substring = true).assertExists()
+        composeTestRule.onNodeWithContentDescription("終了時刻", substring = true).assertExists()
+        composeTestRule.onNodeWithContentDescription(string(R.string.term_edit_enabled_switch_description)).assertIsOn()
+    }
+
+    // 二度寝チェックは見出しと説明とスイッチをまとめた1つの切り替えとして読まれ、行を押すと切り替わることを保証する
+    @Test
+    fun 二度寝チェックは行全体で1つの切り替えになる() {
+        lateinit var viewModel: AlarmEditViewModel
+        composeTestRule.setContent {
+            val created = remember { newEditViewModel() }
+            viewModel = created
+            AlarmEditScreen(viewModel = created, onClose = {})
+        }
+        val wakeCheckToggles = composeTestRule.onAllNodes(
+            isToggleable() and hasText(string(R.string.term_edit_wake_check_label)),
+        )
+        wakeCheckToggles.assertCountEquals(1)
+        wakeCheckToggles[0].assertIsOff().performClick()
+        wakeCheckToggles[0].assertIsOn()
+        composeTestRule.runOnIdle { assertTrue(viewModel.uiState.wakeCheck) }
+    }
+
+    // タームの削除確認は「ターム」と呼ぶことを保証する(画面の文言は「ターム」で揃える)
+    @Test
+    fun タームの削除確認はタームと呼ぶ() {
+        val id = runBlocking { repository.add(defaultTestSchedule()) }
+        composeTestRule.setContent {
+            AlarmEditScreen(
+                viewModel = remember { AlarmEditViewModel(repository, TestScheduleStore(repository), id) },
+                onClose = {},
+            )
+        }
+        composeTestRule.onNodeWithText(string(R.string.term_edit_delete)).performClick()
+        composeTestRule.onNodeWithText(string(R.string.delete_term)).assertExists()
+        composeTestRule.onNodeWithText(string(R.string.delete_alarm)).assertDoesNotExist()
     }
 }
