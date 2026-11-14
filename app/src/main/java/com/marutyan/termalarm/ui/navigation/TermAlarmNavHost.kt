@@ -110,9 +110,14 @@ fun TermAlarmNavHost(
     val navController = rememberNavController()
     val context = LocalContext.current
 
+    // 起動時のディープリンクを処理したか。回転やプロセスの作り直しをまたいで残し、一度だけ処理する
+    var startDeepLinkHandled by rememberSaveable { mutableStateOf(false) }
+
     // 起動時のディープリンクIntentを処理し、指定されたタブ画面へ遷移する
     LaunchedEffect(Unit) {
-        when (val target = consumeDeepLinkTab(context as? Activity)) {
+        val target = startDeepLinkTabOnce(startDeepLinkHandled) { consumeDeepLinkTab(context as? Activity) }
+        startDeepLinkHandled = true
+        when (target) {
             null -> Unit
             DeepLinkTab.Settings -> navController.navigate(ROUTE_SETTINGS) { launchSingleTop = true }
             is DeepLinkTab.Tab -> navController.navigateToTab(target.item)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -161,8 +162,10 @@ internal fun EditTimeRow(
 ) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    // 「–」の見た目。幅を測るときと表示するときで同じものを使い、測った幅と実際の幅をずらさない
+    val dashStyle = LocalTextStyle.current.copy(fontSize = EDIT_TIME_DASH_FONT_SIZE)
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val arrangement = remember(isSingleAlarm, startText, endText, density, constraints.maxWidth) {
+        val arrangement = remember(isSingleAlarm, startText, endText, density, dashStyle, constraints.maxWidth) {
             // 時刻の文字の幅。押せる範囲の左右の余白を含める
             fun timeWidth(text: String): Float =
                 textMeasurer.measure(text, EDIT_TIME_TEXT_STYLE, maxLines = 1, softWrap = false).size.width +
@@ -172,7 +175,7 @@ internal fun EditTimeRow(
             } else {
                 val dashWidth = textMeasurer.measure(
                     "–",
-                    TextStyle(fontSize = EDIT_TIME_DASH_FONT_SIZE),
+                    dashStyle,
                     maxLines = 1,
                     softWrap = false,
                 ).size.width
@@ -200,7 +203,7 @@ internal fun EditTimeRow(
             // 前後の時刻を「開始時刻」「終了時刻」と読むため、区切りの記号は読ませない
             Text(
                 text = "–",
-                fontSize = EDIT_TIME_DASH_FONT_SIZE,
+                style = dashStyle,
                 color = MaterialTheme.customColors.subtleText,
                 modifier = Modifier.clearAndSetSemantics {},
             )
@@ -445,6 +448,13 @@ internal fun EditSettingRow(
 }
 
 /**
+ * 見出しと値を、折り返さずに隙間を空けて1行へ並べられるか。設定行で値を横に置くか下の行へ回すかの判断に使う。
+ * 画面から切り離し、境目を単体テストで確かめられるようにする。幅はどれも同じ単位(px)で渡す。
+ */
+internal fun titleAndValueFitOnOneLine(titleWidth: Int, valueWidth: Int, gap: Int, availableWidth: Int): Boolean =
+    titleWidth + gap + valueWidth <= availableWidth
+
+/**
  * 見出しと値の2つを並べる。見出しの幅と値の幅の合計が入るときは横に並べて値を右端へ寄せ、
  * 入らないときは値を見出しの下へ置いて全幅で折り返す。
  * 幅の判断は、文字を折り返さずに並べたときの実際の幅（最大の固有幅）で行う。
@@ -466,7 +476,7 @@ private fun TitleValueLayout(
         val valueWidth = valueMeasurable.maxIntrinsicWidth(Constraints.Infinity)
         val childConstraints = Constraints(maxWidth = width)
 
-        if (titleWidth + gapPx + valueWidth <= width) {
+        if (titleAndValueFitOnOneLine(titleWidth, valueWidth, gapPx, width)) {
             // 1行に入る: 見出しは左、値は右端。高さの違いは中央で揃える
             val title = titleMeasurable.measure(childConstraints)
             val value = valueMeasurable.measure(Constraints(maxWidth = width - title.width - gapPx))

@@ -54,6 +54,14 @@ internal fun deepLinkStartTab(tabName: String?, opensStandardAlarmEdit: Boolean)
 }
 
 /**
+ * 起動時のディープリンクで移る先を、まだ処理していないときだけ読む。処理済みなら[readTab]を呼ばずにnullを返す。
+ * プロセスが作り直されると起動Intentはextraを含んだまま戻るため、extraを消すだけでは、
+ * Activityを作り直すたびに同じタブへ移し直してしまう。処理したかどうかは呼び出し側が作り直しをまたいで残す。
+ */
+internal fun startDeepLinkTabOnce(alreadyHandled: Boolean, readTab: () -> DeepLinkTab?): DeepLinkTab? =
+    if (alreadyHandled) null else readTab()
+
+/**
  * 起動Intentから開くタブを読み、読んだら消す。
  * 消さないと、画面を回転してActivityが作り直されるたびに同じタブへ移し直してしまう。
  * 通常アラームの編集シートの指定は、開いた先のタブが[consumeDeepLinkEditTarget]で読んで消すため、ここでは消さない。

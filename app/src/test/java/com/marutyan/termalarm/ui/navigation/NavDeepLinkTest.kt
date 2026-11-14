@@ -34,4 +34,18 @@ class NavDeepLinkTest {
         assertNull(deepLinkStartTab(tabName = null, opensStandardAlarmEdit = false))
         assertNull(deepLinkStartTab(tabName = "UNKNOWN", opensStandardAlarmEdit = false))
     }
+
+    @Test
+    fun `起動時のディープリンクはまだ処理していないときだけ読む`() {
+        var reads = 0
+        val readTab = {
+            reads++
+            DeepLinkTab.Tab(NavItem.STANDARD_ALARM)
+        }
+
+        assertEquals(DeepLinkTab.Tab(NavItem.STANDARD_ALARM), startDeepLinkTabOnce(alreadyHandled = false, readTab = readTab))
+        // プロセスの作り直し後は起動Intentにextraが戻っているが、処理済みなので読まずに移らない
+        assertNull(startDeepLinkTabOnce(alreadyHandled = true, readTab = readTab))
+        assertEquals(1, reads)
+    }
 }

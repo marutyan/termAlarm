@@ -1,5 +1,6 @@
 package com.marutyan.termalarm.ui.alarmedit
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -122,7 +123,7 @@ fun AlarmEditScreen(
 
     // 確認で「閉じる」を選んだ後だけtrue。この後はシートが隠れるのを止めない
     var discardConfirmed by remember { mutableStateOf(false) }
-    // 保存していない変更があるときは、下へ引く・外を押す・戻る操作で隠れるのを止め、代わりに確認を出す。
+    // 保存していない変更があるときは、下へ引く・外を押す操作で隠れるのを止め、代わりに確認を出す。
     // シートの状態はこの関数を鍵に作り直されるため、同じ関数を使い続けるようrememberする
     val confirmSheetValueChange: (SheetValue) -> Boolean = remember(viewModel) {
         { target ->
@@ -152,8 +153,8 @@ fun AlarmEditScreen(
         if (viewModel.hasUnsavedChanges) showDiscardConfirm = true else hideAndClose()
     }
 
-    // 戻る・外を押す・下へ引く操作は、どれもonDismissRequestより先にconfirmValueChangeを通る。
-    // ここへ来るのは変更が無いときだけ
+    // 外を押す・下へ引く操作はonDismissRequestより先にconfirmValueChangeを通り、
+    // 変更があるときの戻る操作は中身のBackHandlerが先に受ける。ここへ来るのは変更が無いときだけ
     ModalBottomSheet(
         onDismissRequest = onClose,
         modifier = modifier,
@@ -162,6 +163,12 @@ fun AlarmEditScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
+        // 変更があるときの戻る操作は、シートより先に受けて確認を出す。
+        // シートに任せると戻るジェスチャーの途中でシートが縮み、隠れるのを止めても縮んだまま残るため
+        BackHandler(enabled = viewModel.hasUnsavedChanges && !discardConfirmed) {
+            showDiscardConfirm = true
+        }
+
         val screenHeight = LocalConfiguration.current.screenHeightDp.dp
         // ターム編集シートの高さを画面の6割前後に設定する（デザイン TermEdit.dc.html に合わせる）
         val sheetMinHeight = screenHeight * 0.60f

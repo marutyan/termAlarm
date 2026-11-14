@@ -313,6 +313,15 @@ class AlarmEditViewModelKtTest {
     }
 
     @Test
+    fun `設定行は見出しと隙間と値が幅に入るときだけ値を横に置く`() {
+        // 見出し100・隙間14・値150で合計264
+        assertTrue(titleAndValueFitOnOneLine(titleWidth = 100, valueWidth = 150, gap = 14, availableWidth = 300))
+        assertTrue(titleAndValueFitOnOneLine(titleWidth = 100, valueWidth = 150, gap = 14, availableWidth = 264))
+        // 1でも足りなければ値を見出しの下の行へ回す
+        assertFalse(titleAndValueFitOnOneLine(titleWidth = 100, valueWidth = 150, gap = 14, availableWidth = 263))
+    }
+
+    @Test
     fun `isSingleAlarmがtrueのとき開始と終了が同値でAlarmScheduleに変換される`() {
         val state = AlarmEditUiState(
             id = 1L,
