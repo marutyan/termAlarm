@@ -84,6 +84,8 @@ class TimerScreenTest {
         setScreen()
         composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_start)), 5_000)
         composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).assertDoesNotExist()
+        // 0件のときは戻る先の一覧が無いため、閉じる操作も出さない
+        composeTestRule.onNodeWithContentDescription(string(R.string.close)).assertDoesNotExist()
     }
 
     // 数字を入れる画面で5分00秒(5 → 0 → 0)を入力して開始すると一覧に1件現れることを保証する。
@@ -117,8 +119,7 @@ class TimerScreenTest {
         assertEquals(TimerRunState.RUNNING, saved.runState)
     }
 
-    // 1件以上あるときに追加ボタンから開いた数字を入れる画面は、戻る操作で閉じて一覧に戻ることを保証する。
-    // 追加画面には閉じるボタンを置いていない
+    // 1件以上あるときに追加ボタンから開いた数字を入れる画面は、戻る操作で閉じて一覧に戻ることを保証する
     @Test
     fun 戻る操作で追加画面が閉じる() {
         runBlocking {
@@ -133,6 +134,22 @@ class TimerScreenTest {
         }
         composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_add)), 5_000)
         // 切り替えは薄れながら進むため、消え終わるまで待つ
+        composeTestRule.waitUntilDoesNotExist(hasContentDescription(string(R.string.timer_start)), 5_000)
+    }
+
+    // 1件以上あるときの追加画面は、左上の閉じる操作でも一覧に戻ることを保証する
+    @Test
+    fun 閉じる操作で追加画面が閉じる() {
+        runBlocking {
+            repository.add(startTimer(0L, "", 300_000L, SystemClock.elapsedRealtime(), System.currentTimeMillis()))
+        }
+        setScreen()
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_add)), 5_000)
+        composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).performClick()
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.close)), 5_000)
+        composeTestRule.onNodeWithContentDescription(string(R.string.close)).performClick()
+
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_add)), 5_000)
         composeTestRule.waitUntilDoesNotExist(hasContentDescription(string(R.string.timer_start)), 5_000)
     }
 

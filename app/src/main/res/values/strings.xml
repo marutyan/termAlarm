@@ -36,6 +36,7 @@
 
     <!-- 共通 -->
     <string name="back">戻る</string>
+    <string name="close">閉じる</string>
     <string name="cancel">キャンセル</string>
     <string name="ok">OK</string>
     <string name="save">保存</string>
@@ -104,6 +105,18 @@
     <string name="term_edit_interval_accelerate_note">全%1$d回。終了時刻には必ず鳴動します</string>
     <string name="term_edit_interval_constant_note">全%1$d回</string>
     <string name="term_edit_custom_interval_title">間隔を入力</string>
+    <!-- 編集シートの見出し。新規か編集か、タームか通常アラームかで出し分ける -->
+    <string name="term_edit_title_edit">タームを編集</string>
+    <string name="term_edit_title_new">新しいターム</string>
+    <string name="alarm_edit_title_edit">アラームを編集</string>
+    <string name="alarm_edit_title_new">新しいアラーム</string>
+    <!-- 文字が大きく時刻の横にスイッチが入らないとき、スイッチと一緒に別の行へ出す説明 -->
+    <string name="term_edit_enabled_label">このタームを使う</string>
+    <string name="alarm_edit_enabled_label">このアラームを使う</string>
+    <!-- 保存していない変更があるまま閉じようとしたときの確認 -->
+    <string name="term_edit_discard_title">保存せずに閉じますか？</string>
+    <string name="term_edit_discard_message">変更した内容は失われます。</string>
+    <string name="term_edit_discard_keep_editing">編集に戻る</string>
     <!-- 編集画面: 保存できないときに保存ボタンの上へ出す理由 -->
     <string name="term_edit_error_interval_not_positive">間隔は1分以上にしてください</string>
     <string name="term_edit_error_interval_too_large">この間隔では1回しか鳴りません</string>

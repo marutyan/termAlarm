@@ -223,31 +223,37 @@ fun IntervalEditDialog(
                                 }
                             }
 
-                            // プリセットチップ（1, 3, 5, 10, 15 と「他」）
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                INTERVAL_PRESETS_MINUTES.forEach { preset ->
-                                    val isSelected = currentEditingValue == preset
-                                    IntervalChip(
-                                        text = preset.toString(),
-                                        selected = isSelected,
-                                        // 既定値のチップは選ぶと主役の色で塗りつぶす
-                                        selectedColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.onPrimary,
-                                        onClick = { applyInterval(preset) },
-                                    )
+                            // 分数のボタン（1・3・5 ／ 10・15・他）。幅によらず3列2行で、幅を等分する。
+                            // nullは「他」の位置を表す
+                            Column(verticalArrangement = Arrangement.spacedBy(INTERVAL_CHIP_GAP)) {
+                                (INTERVAL_PRESETS_MINUTES + null).chunked(INTERVAL_CHIP_COLUMNS).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(INTERVAL_CHIP_GAP),
+                                    ) {
+                                        rowItems.forEach { preset ->
+                                            if (preset != null) {
+                                                IntervalChip(
+                                                    text = preset.toString(),
+                                                    selected = currentEditingValue == preset,
+                                                    // 既定値のチップは選ぶと主役の色で塗りつぶす
+                                                    selectedColor = MaterialTheme.colorScheme.primary,
+                                                    selectedTextColor = MaterialTheme.colorScheme.onPrimary,
+                                                    onClick = { applyInterval(preset) },
+                                                )
+                                            } else {
+                                                // 「他」チップ。既定値以外の間隔のとき選ばれている見た目にする
+                                                IntervalChip(
+                                                    text = stringResource(R.string.term_edit_interval_other),
+                                                    selected = currentEditingValue !in INTERVAL_PRESETS_MINUTES,
+                                                    selectedColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                    onClick = { showCustomIntervalDialog = true },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-
-                                // 「他」チップ。既定値以外の間隔のとき選ばれている見た目にする
-                                IntervalChip(
-                                    text = stringResource(R.string.term_edit_interval_other),
-                                    selected = currentEditingValue !in INTERVAL_PRESETS_MINUTES,
-                                    selectedColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    onClick = { showCustomIntervalDialog = true },
-                                )
                             }
                         }
                     }
@@ -382,9 +388,18 @@ private fun IntervalSideBox(
     }
 }
 
-/** 間隔のチップ(38dp×36dp)。既定値のチップと「他」で、選ばれたときの塗り方だけが違う。 */
+/** 間隔のチップを並べる列の数。1・3・5 ／ 10・15・他 の2行にする。 */
+private const val INTERVAL_CHIP_COLUMNS = 3
+
+/** 間隔のチップどうしの縦横の隙間。枠のある押せるもの同士の間隔12dp以上（docs/SPEC.md）を保つ。 */
+private val INTERVAL_CHIP_GAP = 12.dp
+
+/** 間隔のチップの高さ。押せる範囲44dp以上を保つ。 */
+private val INTERVAL_CHIP_HEIGHT = 44.dp
+
+/** 間隔のチップ。幅は行の中で等分する。既定値のチップと「他」で、選ばれたときの塗り方だけが違う。 */
 @Composable
-private fun IntervalChip(
+private fun RowScope.IntervalChip(
     text: String,
     selected: Boolean,
     selectedColor: Color,
@@ -398,7 +413,9 @@ private fun IntervalChip(
         selectedColor = selectedColor,
         unselectedColor = Color.Transparent,
         unselectedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.size(width = 38.dp, height = 36.dp),
+        modifier = Modifier
+            .weight(1f)
+            .height(INTERVAL_CHIP_HEIGHT),
     ) {
         Text(
             text = text,

@@ -13,13 +13,14 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.data.AlarmDatabase
 import com.marutyan.termalarm.data.AlarmRepository
@@ -221,16 +222,72 @@ class AlarmEditScreenTest {
                 onClose = {},
             )
         }
-        // 保存ボタンが存在し、シート内部に配置されていることを確認
-        val saveButton = composeTestRule.onNodeWithText(string(R.string.save))
-        saveButton.assertExists()
-        // 画面高さに対するシートの最小高さの割合が6割前後(0.55以上)であることを検証
+        // シートの上端の閉じる操作から、下端に固定した保存ボタンまでの高さを測る
+        val closeBounds = composeTestRule.onNodeWithContentDescription(string(R.string.close)).getBoundsInRoot()
+        val saveBounds = composeTestRule.onNodeWithText(string(R.string.save)).getBoundsInRoot()
         val rootBounds = composeTestRule.onRoot().getBoundsInRoot()
-        val sheetNode = composeTestRule.onNode(hasScrollAction())
-        val sheetBounds = sheetNode.getBoundsInRoot()
-        val sheetHeight = (sheetBounds.bottom - sheetBounds.top).value
+        val sheetHeight = (saveBounds.bottom - closeBounds.top).value
         val rootHeight = (rootBounds.bottom - rootBounds.top).value
         val ratio = sheetHeight / rootHeight
         assertTrue("シート高さ割合($ratio)が0.55以上であること", ratio >= 0.55f)
+    }
+
+    // 見出しの×は、変更が無ければ確認を出さずに閉じることを保証する
+    @Test
+    fun 変更が無ければ閉じるですぐ閉じる() {
+        var closed = false
+        composeTestRule.setContent {
+            AlarmEditScreen(viewModel = remember { newEditViewModel() }, onClose = { closed = true })
+        }
+        composeTestRule.onNodeWithContentDescription(string(R.string.close)).performClick()
+
+        composeTestRule.waitUntil(5_000) { closed }
+        composeTestRule.onNodeWithText(string(R.string.term_edit_discard_title)).assertDoesNotExist()
+    }
+
+    // 変更があるときの×は確認を出し、「編集に戻る」なら入力を残し、「閉じる」なら閉じることを保証する
+    @Test
+    fun 変更があるとき閉じると確認が出る() {
+        lateinit var viewModel: AlarmEditViewModel
+        var closed = false
+        composeTestRule.setContent {
+            val created = remember { newEditViewModel() }
+            viewModel = created
+            AlarmEditScreen(viewModel = created, onClose = { closed = true })
+        }
+        composeTestRule.runOnIdle { viewModel.setLabel("朝") }
+
+        composeTestRule.onNodeWithContentDescription(string(R.string.close)).performClick()
+        composeTestRule.onNodeWithText(string(R.string.term_edit_discard_title)).assertExists()
+
+        composeTestRule.onNodeWithText(string(R.string.term_edit_discard_keep_editing)).performClick()
+        composeTestRule.onNodeWithText(string(R.string.term_edit_discard_title)).assertDoesNotExist()
+        composeTestRule.runOnIdle {
+            assertFalse(closed)
+            assertEquals("朝", viewModel.uiState.label)
+        }
+
+        // もう一度×を押し、確認の「閉じる」（文字のボタン。×は読み上げ名だけを持つ）を選ぶ
+        composeTestRule.onNodeWithContentDescription(string(R.string.close)).performClick()
+        composeTestRule.onNodeWithText(string(R.string.close)).performClick()
+        composeTestRule.waitUntil(5_000) { closed }
+    }
+
+    // 変更があるときの戻る操作でも確認が出て、シートが閉じないことを保証する
+    @Test
+    fun 変更があるとき戻る操作で確認が出る() {
+        lateinit var viewModel: AlarmEditViewModel
+        var closed = false
+        composeTestRule.setContent {
+            val created = remember { newEditViewModel() }
+            viewModel = created
+            AlarmEditScreen(viewModel = created, onClose = { closed = true })
+        }
+        composeTestRule.runOnIdle { viewModel.setLabel("朝") }
+
+        Espresso.pressBack()
+
+        composeTestRule.onNodeWithText(string(R.string.term_edit_discard_title)).assertExists()
+        composeTestRule.runOnIdle { assertFalse(closed) }
     }
 }

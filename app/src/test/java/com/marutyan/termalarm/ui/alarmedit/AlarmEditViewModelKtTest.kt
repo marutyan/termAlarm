@@ -133,6 +133,56 @@ class AlarmEditViewModelKtTest {
     }
 
     @Test
+    fun `新規のシートは初期値から変えたときだけ変更ありになる`() {
+        val viewModel = AlarmEditViewModel(repository, store, alarmId = null)
+        assertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.setLabel("朝")
+        assertTrue(viewModel.hasUnsavedChanges)
+
+        // 元の値へ戻せば、閉じても失うものが無いので確認は要らない
+        viewModel.setLabel("")
+        assertFalse(viewModel.hasUnsavedChanges)
+    }
+
+    @Test
+    fun `保存しても結果が変わらない操作は変更に数えない`() {
+        val viewModel = AlarmEditViewModel(repository, store, alarmId = null)
+        // 等間隔5分から、はじめもおわりも5分の加速へ変えても、保存される間隔は同じ
+        viewModel.setInterval(isVariable = true, startInterval = 5, endInterval = 5)
+        assertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.setInterval(isVariable = true, startInterval = 10, endInterval = 3)
+        assertTrue(viewModel.hasUnsavedChanges)
+    }
+
+    @Test
+    fun `既存のタームは保存済みの内容と比べて変更を判断する`() = runBlocking {
+        val id = repository.add(term().copy(label = "朝", wakeCheck = true))
+        val viewModel = openLoaded(id)
+        // 読み込んだ値は新規の初期値と違うが、保存済みの内容と同じなので変更なし
+        assertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.toggleDay(DayOfWeek.TUESDAY)
+        assertTrue(viewModel.hasUnsavedChanges)
+        viewModel.toggleDay(DayOfWeek.TUESDAY)
+        assertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.setEnabled(false)
+        assertTrue(viewModel.hasUnsavedChanges)
+    }
+
+    @Test
+    fun `保存の後は変更なしとして扱う`() = runBlocking {
+        val id = repository.add(term())
+        val viewModel = openLoaded(id)
+        viewModel.setLabel("朝")
+        viewModel.save()
+        waitUntil { viewModel.uiState.isSaved }
+        assertFalse(viewModel.hasUnsavedChanges)
+    }
+
+    @Test
     fun `開いたタームが削除されていたらシートを閉じる`() {
         val viewModel = AlarmEditViewModel(repository, store, alarmId = 999L)
         waitUntil { !viewModel.uiState.isLoading }
@@ -248,6 +298,18 @@ class AlarmEditViewModelKtTest {
         val preview = formatOccurrenceTimesPreview(times)
         assertEquals("7:00, 7:10, 7:19, 7:27 … 8:00", preview)
         assertEquals(1, preview.lines().size)
+    }
+
+    @Test
+    fun `時刻の行は入りきらない順にスイッチと終了時刻を次の行へ送る`() {
+        // 幅320に、範囲200とスイッチ60なら1行に入る
+        assertEquals(EditTimeRowArrangement.INLINE, chooseEditTimeRowArrangement(320f, 200f, 60f))
+        // ちょうど入る幅は1行のまま
+        assertEquals(EditTimeRowArrangement.INLINE, chooseEditTimeRowArrangement(320f, 260f, 60f))
+        // スイッチの分だけ足りなければ、スイッチだけを次の行へ移す
+        assertEquals(EditTimeRowArrangement.SWITCH_BELOW, chooseEditTimeRowArrangement(320f, 261f, 60f))
+        // 範囲そのものが入らなければ、終了時刻も次の行へ送る
+        assertEquals(EditTimeRowArrangement.STACKED, chooseEditTimeRowArrangement(320f, 321f, 60f))
     }
 
     @Test

@@ -129,6 +129,21 @@ class AlarmEditViewModel(
     // 開いた時点の有効・無効。保存時に、利用者がシートで切り替えたかどうかを見分けるために持つ
     private var loadedEnabled: Boolean = true
 
+    // 保存済みの内容（新規なら初期値）。閉じるときに、保存していない変更があるかを比べる基準にする
+    private var savedContent: AlarmSchedule = uiState.toSchedule(existingSkippedSessionStart = null)
+
+    /**
+     * 保存していない変更があるか。シートを閉じようとしたときに確認を出すかどうかの判断に使う。
+     * 保存する値（[AlarmEditUiState.toSchedule]）どうしで比べるため、加速を選んで同じ分数に戻した場合など、
+     * 保存しても結果が変わらない操作は変更として数えない。読み込み中と、保存・削除の後は変更なしとする。
+     */
+    val hasUnsavedChanges: Boolean
+        get() {
+            val state = uiState
+            if (state.isLoading || state.isSaving || state.isSaved || state.isDeleted) return false
+            return state.toSchedule(existingSkippedSessionStart = null) != savedContent
+        }
+
     init {
         if (alarmId != null) {
             viewModelScope.launch {
@@ -151,7 +166,7 @@ class AlarmEditViewModel(
                         challenge = schedule.challenge,
                         wakeCheck = schedule.wakeCheck,
                         isLoading = false,
-                    )
+                    ).also { loaded -> savedContent = loaded.toSchedule(existingSkippedSessionStart = null) }
                 } else {
                     // 開く前に削除されていた。空の新規入力として見せると別のタームを作ってしまうため閉じる
                     uiState.copy(isLoading = false, isDeleted = true)
