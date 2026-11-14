@@ -66,6 +66,9 @@ import com.marutyan.termalarm.ui.theme.tabFadeSpec
 import com.marutyan.termalarm.ui.timer.TimerScreen
 import com.marutyan.termalarm.ui.timer.TimerViewModel
 import com.marutyan.termalarm.ui.timer.TimerViewModelFactory
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 
 private const val ROUTE_END_TODAY_GAME = "endTodayGame"
 private const val ROUTE_GAME_LIST = "gameList"
@@ -109,6 +112,10 @@ fun TermAlarmNavHost(
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
+
+    // 表示中のタブをもう一度押したことを、そのタブの画面へ知らせる。
+    // タイマーの追加画面を開いたまま「タイマー」を押したとき、一覧へ戻すために使う
+    val tabReselections = remember { MutableSharedFlow<NavItem>(extraBufferCapacity = 1) }
 
     // 起動時のディープリンクを処理したか。回転やプロセスの作り直しをまたいで残し、一度だけ処理する
     var startDeepLinkHandled by rememberSaveable { mutableStateOf(false) }
@@ -310,6 +317,9 @@ fun TermAlarmNavHost(
                     val viewModel: TimerViewModel = viewModel(factory = TimerViewModelFactory(timerRepository, context))
                     TimerScreen(
                         viewModel = viewModel,
+                        tabReselections = remember(tabReselections) {
+                            tabReselections.filter { it == NavItem.TIMER }.map { }
+                        },
                         onOpenSettings = openSettings,
                         onOpenPrivacyPolicy = openPrivacyPolicy,
                         onOpenAbout = openAbout,
@@ -435,7 +445,10 @@ fun TermAlarmNavHost(
         if (currentNavItem != null) {
             TermAlarmBottomBar(
                 selectedItem = currentNavItem,
-                onSelectItem = { item -> navController.navigateToTab(item) },
+                onSelectItem = { item ->
+                    if (item == currentNavItem) tabReselections.tryEmit(item)
+                    navController.navigateToTab(item)
+                },
             )
         }
     }

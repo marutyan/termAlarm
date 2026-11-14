@@ -300,25 +300,56 @@ class AlarmEditViewModelKtTest {
         assertEquals(1, preview.lines().size)
     }
 
+    // 時刻の行の幅の決め方を確かめるための値(px)。行全体320、スイッチと隙間60、時刻1つの余白8、隙間9、「–」10
+    private fun arrange(start: Float, end: Float?) = chooseEditTimeRowArrangement(
+        availableWidth = 320f,
+        switchWidth = 60f,
+        startWidthAtBase = start,
+        endWidthAtBase = end,
+        dashWidth = 10f,
+        timePadding = 8f,
+        rangeGap = 9f,
+    )
+
     @Test
-    fun `時刻の行は入りきらない順にスイッチと終了時刻を次の行へ送る`() {
-        // 幅320に、範囲200とスイッチ60なら1行に入る
-        assertEquals(EditTimeRowArrangement.INLINE, chooseEditTimeRowArrangement(320f, 200f, 60f))
-        // ちょうど入る幅は1行のまま
-        assertEquals(EditTimeRowArrangement.INLINE, chooseEditTimeRowArrangement(320f, 260f, 60f))
-        // スイッチの分だけ足りなければ、スイッチだけを次の行へ移す
-        assertEquals(EditTimeRowArrangement.SWITCH_BELOW, chooseEditTimeRowArrangement(320f, 261f, 60f))
-        // 範囲そのものが入らなければ、終了時刻も次の行へ送る
-        assertEquals(EditTimeRowArrangement.STACKED, chooseEditTimeRowArrangement(320f, 321f, 60f))
+    fun `標準の文字で入るときは時刻を縮めない`() {
+        // 範囲は90+90+余白16+隙間18+「–」10=224で、スイッチを除いた260に入る。大きくはしない
+        assertEquals(EditTimeRowArrangement(40f, endOnNextLine = false), arrange(90f, 90f))
     }
 
     @Test
-    fun `設定行は見出しと隙間と値が幅に入るときだけ値を横に置く`() {
-        // 見出し100・隙間14・値150で合計264
-        assertTrue(titleAndValueFitOnOneLine(titleWidth = 100, valueWidth = 150, gap = 14, availableWidth = 300))
-        assertTrue(titleAndValueFitOnOneLine(titleWidth = 100, valueWidth = 150, gap = 14, availableWidth = 264))
-        // 1でも足りなければ値を見出しの下の行へ回す
-        assertFalse(titleAndValueFitOnOneLine(titleWidth = 100, valueWidth = 150, gap = 14, availableWidth = 263))
+    fun `入らないときはスイッチを同じ行に残したまま時刻を縮める`() {
+        // 標準の大きさで幅360の時刻を、260から固定の幅44を除いた216へ収めると、40×216÷360=24sp
+        assertEquals(EditTimeRowArrangement(24f, endOnNextLine = false), arrange(180f, 180f))
+    }
+
+    @Test
+    fun `下限の半分まで縮めても入らないときだけ終了時刻を次の行へ送る`() {
+        // 1行に並べるには10.8spが要り、下限20spを下回る。
+        // 1行目は「開始 –」で40×233÷400=23.3→23sp、2行目は終了時刻だけで40×312÷400=31.2→31sp。小さい方へ揃える
+        assertEquals(EditTimeRowArrangement(23f, endOnNextLine = true), arrange(400f, 400f))
+    }
+
+    @Test
+    fun `通常アラームは時刻1つをスイッチの横に収まるまで縮める`() {
+        // 40×(260−8)÷400=25.2→25sp
+        assertEquals(EditTimeRowArrangement(25f, endOnNextLine = false), arrange(400f, null))
+    }
+
+    @Test
+    fun `時刻の大きさは0点5sp刻みで切り下げ下限を下回ればnullを返す`() {
+        assertEquals(23f, fitEditTimeFontSize(availableWidth = 233f, scalableWidthAtBase = 400f, fixedWidth = 0f))
+        assertEquals(20f, fitEditTimeFontSize(availableWidth = 200f, scalableWidthAtBase = 400f, fixedWidth = 0f))
+        assertNull(fitEditTimeFontSize(availableWidth = 199f, scalableWidthAtBase = 400f, fixedWidth = 0f))
+    }
+
+    @Test
+    fun `2つの要素は合計と隙間が幅に入るときだけ横に並べる`() {
+        // 100・隙間14・150で合計264
+        assertTrue(fitsSideBySide(firstWidth = 100, secondWidth = 150, gap = 14, availableWidth = 300))
+        assertTrue(fitsSideBySide(firstWidth = 100, secondWidth = 150, gap = 14, availableWidth = 264))
+        // 1でも足りなければ、設定行では値を下の行へ回し、ダイアログのボタンは縦に積む
+        assertFalse(fitsSideBySide(firstWidth = 100, secondWidth = 150, gap = 14, availableWidth = 263))
     }
 
     @Test

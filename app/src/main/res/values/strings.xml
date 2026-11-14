@@ -112,12 +112,7 @@
     <string name="term_edit_interval_accelerate_note">全%1$d回。終了時刻には必ず鳴動します</string>
     <string name="term_edit_interval_constant_note">全%1$d回</string>
     <string name="term_edit_custom_interval_title">間隔を入力</string>
-    <!-- 編集シートの見出し。新規か編集か、タームか通常アラームかで出し分ける -->
-    <string name="term_edit_title_edit">タームを編集</string>
-    <string name="term_edit_title_new">新しいターム</string>
-    <string name="alarm_edit_title_edit">アラームを編集</string>
-    <string name="alarm_edit_title_new">新しいアラーム</string>
-    <!-- 有効・無効スイッチの名前。時刻の横に並べるときは読み上げ名に、文字が大きく入らないときは別の行の説明に使う -->
+    <!-- 有効・無効スイッチの読み上げ名。絵だけでは何のスイッチか分からないため付ける。画面には出さない -->
     <string name="term_edit_enabled_label">このタームを使う</string>
     <string name="alarm_edit_enabled_label">このアラームを使う</string>
     <!-- 保存していない変更があるまま閉じようとしたときの確認 -->

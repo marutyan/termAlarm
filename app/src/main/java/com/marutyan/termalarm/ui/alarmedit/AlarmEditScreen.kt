@@ -18,7 +18,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -161,13 +160,17 @@ fun AlarmEditScreen(
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
+        // 持ち手は×と同じ段に置くため、中身の側で描く
+        dragHandle = null,
     ) {
         // 変更があるときの戻る操作は、シートより先に受けて確認を出す。
         // シートに任せると戻るジェスチャーの途中でシートが縮み、隠れるのを止めても縮んだまま残るため
         BackHandler(enabled = viewModel.hasUnsavedChanges && !discardConfirmed) {
             showDiscardConfirm = true
         }
+
+        // 持ち手と同じ段の左端に×を置く。見出しの行を足さず、シートの高さを増やさないため
+        EditSheetTopBar(onCloseClick = onCloseClick)
 
         val screenHeight = LocalConfiguration.current.screenHeightDp.dp
         // ターム編集シートの高さを画面の6割前後に設定する（デザイン TermEdit.dc.html に合わせる）
@@ -179,17 +182,8 @@ fun AlarmEditScreen(
             return@ModalBottomSheet
         }
 
-        val sheetTitle = stringResource(
-            when {
-                uiState.isSingleAlarm && uiState.id == null -> R.string.alarm_edit_title_new
-                uiState.isSingleAlarm -> R.string.alarm_edit_title_edit
-                uiState.id == null -> R.string.term_edit_title_new
-                else -> R.string.term_edit_title_edit
-            },
-        )
-
         Box(modifier = Modifier.fillMaxWidth()) {
-            // 見出しと下端の「削除・保存」は常に見せ、その間の中身だけをスクロールさせる。
+            // 上端の×と下端の「削除・保存」は常に見せ、その間の中身だけをスクロールさせる。
             // 中身が短いときは下端の行をシートの底へ寄せ、長いとき（文字が大きいときなど）は画面の高さまで伸びる
             Column(
                 modifier = Modifier
@@ -197,124 +191,120 @@ fun AlarmEditScreen(
                     .heightIn(min = sheetMinHeight),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f, fill = false)) {
-                    EditSheetHeader(title = sheetTitle, onCloseClick = onCloseClick)
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    // 1. 時刻の範囲と有効・無効切り替え。入りきらないときは時刻を縮め、それでも入らなければ終了時刻を次の行へ送る
+                    val timePattern = remember { clockTimePattern(false) }
+                    EditTimeRow(
+                        isSingleAlarm = uiState.isSingleAlarm,
+                        startText = formatClockMinutes(uiState.startMinutes, timePattern),
+                        endText = formatClockMinutes(uiState.endMinutes, timePattern),
+                        // 通常アラームは時刻を1つだけ選ばせる（開始と終了へ同じ時刻を入れる）
+                        onStartClick = {
+                            if (uiState.isSingleAlarm) showSinglePicker = true else showStartPicker = true
+                        },
+                        onEndClick = { showEndPicker = true },
+                        enabled = uiState.enabled,
+                        onEnabledChange = viewModel::setEnabled,
+                    )
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    // 2. 曜日（直径44dpの丸7つ、月から日の順で均等配置。当たり判定44dp以上を確保）
+                    EditDayRow(repeatDays = uiState.repeatDays, onToggleDay = viewModel::toggleDay)
+
+                    // 3. カード1枚にまとめた3行（ラベル、間隔、問題。各行58dp）
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        // 1. 時刻の範囲と有効・無効切り替え。文字が大きいときはスイッチや終了時刻を次の行へ送る
-                        val timePattern = remember { clockTimePattern(false) }
-                        EditTimeRow(
-                            isSingleAlarm = uiState.isSingleAlarm,
-                            startText = formatClockMinutes(uiState.startMinutes, timePattern),
-                            endText = formatClockMinutes(uiState.endMinutes, timePattern),
-                            // 通常アラームは時刻を1つだけ選ばせる（開始と終了へ同じ時刻を入れる）
-                            onStartClick = {
-                                if (uiState.isSingleAlarm) showSinglePicker = true else showStartPicker = true
-                            },
-                            onEndClick = { showEndPicker = true },
-                            enabled = uiState.enabled,
-                            onEnabledChange = viewModel::setEnabled,
-                        )
+                        Column {
+                            EditSettingRow(
+                                icon = TermTagIcon,
+                                title = stringResource(R.string.label_title),
+                                value = uiState.label,
+                                onClick = { showLabelDialog = true },
+                            )
+                            EditSettingDivider()
 
-                        // 2. 曜日（直径44dpの丸7つ、月から日の順で均等配置。当たり判定44dp以上を確保）
-                        EditDayRow(repeatDays = uiState.repeatDays, onToggleDay = viewModel::toggleDay)
-
-                        // 3. カード1枚にまとめた3行（ラベル、間隔、問題。各行58dp）
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column {
+                            // 間隔（通常アラーム時は表示しない）
+                            if (!uiState.isSingleAlarm) {
                                 EditSettingRow(
-                                    icon = TermTagIcon,
-                                    title = stringResource(R.string.label_title),
-                                    value = uiState.label,
-                                    onClick = { showLabelDialog = true },
+                                    icon = TermIntervalBarsIcon,
+                                    title = stringResource(R.string.term_edit_interval_label),
+                                    value = intervalSummaryText(uiState),
+                                    valueFontFamily = ibmPlexMonoFontFamily(400),
+                                    onClick = { showIntervalSheet = true },
                                 )
                                 EditSettingDivider()
-
-                                // 間隔（通常アラーム時は表示しない）
-                                if (!uiState.isSingleAlarm) {
-                                    EditSettingRow(
-                                        icon = TermIntervalBarsIcon,
-                                        title = stringResource(R.string.term_edit_interval_label),
-                                        value = intervalSummaryText(uiState),
-                                        valueFontFamily = ibmPlexMonoFontFamily(400),
-                                        onClick = { showIntervalSheet = true },
-                                    )
-                                    EditSettingDivider()
-                                }
-
-                                EditSettingRow(
-                                    icon = TermQuestionCircleIcon,
-                                    title = stringResource(R.string.term_edit_challenge_label),
-                                    value = challengeSummaryText(uiState.challengeTiming, uiState.challenge),
-                                    onClick = { showChallengePicker = true },
-                                )
                             }
+
+                            EditSettingRow(
+                                icon = TermQuestionCircleIcon,
+                                title = stringResource(R.string.term_edit_challenge_label),
+                                value = challengeSummaryText(uiState.challengeTiming, uiState.challenge),
+                                onClick = { showChallengePicker = true },
+                            )
                         }
+                    }
 
-                        // 4. カード1枚の二度寝チェック（58dp、左にアイコン、右に切り替え、下に説明1行）。
-                        // 見出しと説明とスイッチを1つの切り替えとして読ませるため、行全体で切り替えを受け持つ
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 58.dp)
-                                    .toggleable(
-                                        value = uiState.wakeCheck,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(),
-                                        role = Role.Switch,
-                                        onValueChange = viewModel::setWakeCheck,
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                Icon(
-                                    imageVector = TermWakeCheckIcon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.customColors.subtleText,
+                    // 4. カード1枚の二度寝チェック（58dp、左にアイコン、右に切り替え、下に説明1行）。
+                    // 見出しと説明とスイッチを1つの切り替えとして読ませるため、行全体で切り替えを受け持つ
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .toggleable(
+                                    value = uiState.wakeCheck,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = ripple(),
+                                    role = Role.Switch,
+                                    onValueChange = viewModel::setWakeCheck,
                                 )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.term_edit_wake_check_label),
-                                        fontSize = 15.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.term_edit_wake_check_desc, wakeCheckMinutes),
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.customColors.subtleText,
-                                    )
-                                }
-                                TermAlarmSwitch(
-                                    checked = uiState.wakeCheck,
-                                    onCheckedChange = null,
-                                    offTrackColor = MaterialTheme.colorScheme.outlineVariant,
-                                    animated = true,
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = TermWakeCheckIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.customColors.subtleText,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.term_edit_wake_check_label),
+                                    fontSize = 15.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.term_edit_wake_check_desc, wakeCheckMinutes),
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.customColors.subtleText,
                                 )
                             }
+                            TermAlarmSwitch(
+                                checked = uiState.wakeCheck,
+                                onCheckedChange = null,
+                                offTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                                animated = true,
+                            )
                         }
                     }
                 }
@@ -323,7 +313,7 @@ fun AlarmEditScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 24.dp),
+                        .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // 保存できない理由。保存ボタンの近くに出し、押しても閉じない理由が分かるようにする。

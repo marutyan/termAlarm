@@ -20,6 +20,9 @@ import com.marutyan.termalarm.domain.TimerState
 import com.marutyan.termalarm.domain.startTimer
 import com.marutyan.termalarm.ui.timer.TimerScreen
 import com.marutyan.termalarm.ui.timer.TimerViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -71,9 +74,12 @@ class TimerScreenTest {
 
     private fun string(resId: Int) = composeTestRule.activity.getString(resId)
 
-    private fun setScreen() {
+    private fun setScreen(tabReselections: Flow<Unit> = emptyFlow()) {
         composeTestRule.setContent {
-            TimerScreen(viewModel = remember { TimerViewModel(repository, testAppContext()) })
+            TimerScreen(
+                viewModel = remember { TimerViewModel(repository, testAppContext()) },
+                tabReselections = tabReselections,
+            )
         }
     }
 
@@ -84,8 +90,6 @@ class TimerScreenTest {
         setScreen()
         composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_start)), 5_000)
         composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).assertDoesNotExist()
-        // 0件のときは戻る先の一覧が無いため、閉じる操作も出さない
-        composeTestRule.onNodeWithContentDescription(string(R.string.close)).assertDoesNotExist()
     }
 
     // 数字を入れる画面で5分00秒(5 → 0 → 0)を入力して開始すると一覧に1件現れることを保証する。
@@ -137,17 +141,19 @@ class TimerScreenTest {
         composeTestRule.waitUntilDoesNotExist(hasContentDescription(string(R.string.timer_start)), 5_000)
     }
 
-    // 1件以上あるときの追加画面は、左上の閉じる操作でも一覧に戻ることを保証する
+    // 1件以上あるときの追加画面は、下の帯の「タイマー」をもう一度押しても一覧に戻ることを保証する
     @Test
-    fun 閉じる操作で追加画面が閉じる() {
+    fun タイマーのタブをもう一度押すと追加画面が閉じる() {
         runBlocking {
             repository.add(startTimer(0L, "", 300_000L, SystemClock.elapsedRealtime(), System.currentTimeMillis()))
         }
-        setScreen()
+        // 下の帯は画面の外側(TermAlarmNavHost)にあるため、押したときに届く知らせを直接送る
+        val reselections = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        setScreen(reselections)
         composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_add)), 5_000)
         composeTestRule.onNodeWithContentDescription(string(R.string.timer_add)).performClick()
-        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.close)), 5_000)
-        composeTestRule.onNodeWithContentDescription(string(R.string.close)).performClick()
+        composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_start)), 5_000)
+        composeTestRule.runOnIdle { reselections.tryEmit(Unit) }
 
         composeTestRule.waitUntilAtLeastOneExists(hasContentDescription(string(R.string.timer_add)), 5_000)
         composeTestRule.waitUntilDoesNotExist(hasContentDescription(string(R.string.timer_start)), 5_000)

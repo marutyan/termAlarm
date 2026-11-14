@@ -2,11 +2,11 @@ package com.marutyan.termalarm.ui.timer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -16,16 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,9 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,7 +48,6 @@ import com.marutyan.termalarm.ui.common.TOP_BAR_CONTENT_GAP
 import com.marutyan.termalarm.ui.common.TermAlarmTopBar
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.ui.theme.IbmPlexMono
-import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.pressScaleEffect
 
 /** 入力画面の中身の最大幅。広い画面で数字キーが左右へ離れすぎないように抑える。 */
@@ -79,12 +71,9 @@ private val KEYPAD_ROW_MIN_HEIGHT = 56.dp
 /** 大きな数字の最大の文字サイズ。狭い画面や文字の拡大では、入りきるまで小さくする。 */
 private val DIGITS_MAX_FONT_SIZE = 84.sp
 
-/** 閉じる操作の行の高さ。押せる範囲44dpを保つ。 */
-private val CLOSE_ROW_HEIGHT = 44.dp
-
 /**
  * タイマー新規追加画面。中央揃えの列に、大きな数字表示、すぐ選べる長さのボタン、幅広の開始ボタン、
- * 地のないテンキーを上から順に配置する。タイマーが1件以上あるときだけ、上の帯の下に閉じる操作の行を置く。
+ * 地のないテンキーを上から順に配置する。一覧へは、戻る操作か下の帯の「タイマー」をもう一度押して戻る。
  *
  * @param onStart 設定した時分秒でタイマーを開始するコールバック。
  * @param onClose 入力を中断して前画面へ戻るコールバック。nullの場合は戻る操作を提供しない。
@@ -119,26 +108,22 @@ fun TimerAddScreen(
             onOpenAbout = onOpenAbout,
         )
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
         ) {
+            // 数字の表示から数字キーまでのまとまりを、帯の下の残りの高さの上下中央に置く。
+            // 縦に長い画面で下にだけ大きな余白が残らないようにするため。入りきらないときはスクロールさせる
             Column(
                 modifier = Modifier
                     .widthIn(max = CONTENT_MAX_WIDTH)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 8.dp),
+                    .heightIn(min = maxHeight)
+                    .padding(top = TOP_BAR_CONTENT_GAP, bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                if (onClose != null) {
-                    // 一覧へ戻る出口。戻る操作を知らない人にも見える位置へ置く。
-                    // 大きな数字は字面の上に余白を持つため、間に隙間は足さない
-                    TimerAddCloseRow(onClose = onClose)
-                } else {
-                    Spacer(modifier = Modifier.height(TOP_BAR_CONTENT_GAP))
-                }
-
                 Column(
                     modifier = Modifier.padding(horizontal = CONTENT_HORIZONTAL_PADDING),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -188,48 +173,6 @@ fun TimerAddScreen(
                 }
             }
         }
-    }
-}
-
-/**
- * 追加画面の左上に置く閉じる操作の行。押すと戻る操作と同じく一覧へ戻る。
- * タイマーが1件以上あるときだけ出す。0件のときは戻る先の一覧が無いため。
- */
-@Composable
-private fun TimerAddCloseRow(onClose: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = CLOSE_ROW_HEIGHT)
-            // 閉じるアイコンの見た目の左端を、下の中身の左端(20dp)へ揃える
-            .padding(start = 10.dp, end = CONTENT_HORIZONTAL_PADDING),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(CLOSE_ROW_HEIGHT)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(),
-                    role = Role.Button,
-                    onClick = onClose,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = stringResource(R.string.close),
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.customColors.subtleText,
-            )
-        }
-        Text(
-            text = stringResource(R.string.timer_add),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
     }
 }
 

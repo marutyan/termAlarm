@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -59,17 +61,28 @@ import com.marutyan.termalarm.ui.common.dayShortLabel
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.ibmPlexMonoFontFamily
 import java.time.DayOfWeek
+import kotlin.math.floor
 
 // 編集画面の部品。AlarmEditScreenの並びを上から追いやすくするため、繰り返す見た目をここへ分ける。
 
 /** 曜日の丸の理想の直径。7つが並ぶ幅が無い端末では、幅に合わせて小さくする。 */
 private val DAY_CIRCLE_IDEAL_SIZE = 44.dp
 
+/** 編集画面の大きな時刻の文字の標準の大きさ(sp)。標準の文字サイズでは、幅が足りればこの大きさで出す。 */
+private const val EDIT_TIME_BASE_FONT_SIZE_SP = 40f
+
+/**
+ * 時刻の文字を縮めるときの下限(sp)。標準の大きさ(40sp)の半分とする。
+ * 半分より小さくすると、押す的としても数字としても小さすぎ、他の時刻の表示と比べて読みにくくなるため、
+ * ここで縮めるのをやめて終了時刻を次の行へ送る。spで持つので、端末の文字の拡大に合わせて下限も大きくなる。
+ */
+private const val EDIT_TIME_MIN_FONT_SIZE_SP = EDIT_TIME_BASE_FONT_SIZE_SP / 2
+
 /** 編集画面の大きな時刻の文字の見た目。表示と、時刻の行に入りきるかの幅の計算で同じものを使う。 */
 private val EDIT_TIME_TEXT_STYLE = TextStyle(
     fontFamily = ibmPlexMonoFontFamily(200),
-    fontSize = 40.sp,
-    lineHeight = 40.sp,
+    fontSize = EDIT_TIME_BASE_FONT_SIZE_SP.sp,
+    lineHeight = EDIT_TIME_BASE_FONT_SIZE_SP.sp,
     letterSpacing = (-0.04).em,
     fontFeatureSettings = "tnum",
 )
@@ -93,13 +106,21 @@ private val EDIT_TIME_SWITCH_MIN_GAP = 12.dp
  * 編集画面の大きな時刻の文字。押すと時刻を選ぶダイアログを開く。
  * 開始・終了・通常アラームの1つの時刻で同じ見た目にするためにまとめる。
  * 数字だけではどの時刻か分からないため、[contentDescription]を読み上げる名前にする。
+ * [fontSizeSp]は幅が足りないときに縮めた大きさ。折り返すと時刻が読めなくなるため、1行のまま出す。
  */
 @Composable
-internal fun EditTimeText(text: String, contentDescription: String, onClick: () -> Unit) {
+internal fun EditTimeText(
+    text: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    fontSizeSp: Float = EDIT_TIME_BASE_FONT_SIZE_SP,
+) {
     Text(
         text = text,
-        style = EDIT_TIME_TEXT_STYLE,
+        style = EDIT_TIME_TEXT_STYLE.copy(fontSize = fontSizeSp.sp, lineHeight = fontSizeSp.sp),
         color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .semantics { this.contentDescription = contentDescription }
             .clip(RoundedCornerShape(8.dp))
@@ -113,41 +134,78 @@ internal fun EditTimeText(text: String, contentDescription: String, onClick: () 
     )
 }
 
-/** 時刻の行の並べ方。文字が大きく幅が足りないときだけ、スイッチや終了時刻を下の行へ送る。 */
-internal enum class EditTimeRowArrangement {
-    /** 時刻の範囲とスイッチを1行に並べる。標準の文字サイズではこれになる */
-    INLINE,
+/**
+ * 時刻の行の決め方。時刻の文字の大きさ(sp)と、終了時刻を次の行へ送るか。
+ * スイッチはどちらの場合も1行目の右端に置く。
+ */
+internal data class EditTimeRowArrangement(val timeFontSizeSp: Float, val endOnNextLine: Boolean)
 
-    /** 時刻の範囲だけを1行に置き、スイッチは説明の文字を付けて次の行へ移す */
-    SWITCH_BELOW,
-
-    /** 終了時刻も次の行へ送る。その下にスイッチの行を置く */
-    STACKED,
+/**
+ * 時刻の文字を、幅に入る最大の大きさにする。標準の大きさより大きくはしない。下限でも入らなければnullを返す。
+ * 文字の幅は大きさに比例するため、標準の大きさで測った幅から比で求め、0.5sp刻みへ切り下げて端数の誤差で溢れないようにする。
+ *
+ * @param availableWidth 使える幅
+ * @param scalableWidthAtBase 標準の大きさで測った時刻の文字の幅の合計。文字の大きさに比例して変わる
+ * @param fixedWidth 文字の大きさで変わらない幅（余白、隙間、「–」）
+ */
+internal fun fitEditTimeFontSize(
+    availableWidth: Float,
+    scalableWidthAtBase: Float,
+    fixedWidth: Float,
+    baseSizeSp: Float = EDIT_TIME_BASE_FONT_SIZE_SP,
+    minSizeSp: Float = EDIT_TIME_MIN_FONT_SIZE_SP,
+): Float? {
+    if (scalableWidthAtBase <= 0f) return baseSizeSp
+    val fitted = baseSizeSp * (availableWidth - fixedWidth) / scalableWidthAtBase
+    val size = floor(minOf(fitted, baseSizeSp) * 2f) / 2f
+    return size.takeIf { it >= minSizeSp }
 }
 
 /**
- * 時刻の行の並べ方を幅から決める。画面から切り離し、境目の判断を単体テストで確かめられるようにする。
- * 幅はどれも同じ単位(px)で渡す。
+ * 時刻の行の決め方を幅から決める。画面から切り離し、境目の判断を単体テストで確かめられるようにする。
+ * 幅はどれも同じ単位(px)で、時刻の文字の幅は標準の大きさで測った値を渡す。
  *
- * @param availableWidth 時刻の行に使える幅
- * @param rangeWidth 開始〜終了（通常アラームは時刻1つ）を1行に並べたときの幅
+ * 1. スイッチの分を除いた幅に、開始〜終了（通常アラームは時刻1つ）が1行で入る大きさまで時刻を縮める。
+ * 2. 下限でも入らないときだけ、終了時刻を次の行へ送る。1行目は「開始 –」とスイッチ、2行目は終了時刻だけになる。
+ *    開始と終了で大きさが違うと読みにくいため、両方の行に入る小さい方へ揃える。
+ *
+ * @param availableWidth 時刻の行全体の幅
  * @param switchWidth スイッチの押せる範囲と、時刻との隙間を足した幅
+ * @param endWidthAtBase 終了時刻の幅。通常アラームはnull
+ * @param timePadding 時刻の文字1つあたりの左右の余白の合計
+ * @param rangeGap 時刻と「–」の間の隙間1つ分
  */
 internal fun chooseEditTimeRowArrangement(
     availableWidth: Float,
-    rangeWidth: Float,
     switchWidth: Float,
-): EditTimeRowArrangement = when {
-    rangeWidth + switchWidth <= availableWidth -> EditTimeRowArrangement.INLINE
-    rangeWidth <= availableWidth -> EditTimeRowArrangement.SWITCH_BELOW
-    else -> EditTimeRowArrangement.STACKED
+    startWidthAtBase: Float,
+    endWidthAtBase: Float?,
+    dashWidth: Float,
+    timePadding: Float,
+    rangeGap: Float,
+): EditTimeRowArrangement {
+    val firstLineWidth = availableWidth - switchWidth
+    if (endWidthAtBase == null) {
+        val size = fitEditTimeFontSize(firstLineWidth, startWidthAtBase, timePadding)
+        return EditTimeRowArrangement(size ?: EDIT_TIME_MIN_FONT_SIZE_SP, endOnNextLine = false)
+    }
+    fitEditTimeFontSize(
+        availableWidth = firstLineWidth,
+        scalableWidthAtBase = startWidthAtBase + endWidthAtBase,
+        fixedWidth = timePadding * 2 + rangeGap * 2 + dashWidth,
+    )?.let { return EditTimeRowArrangement(it, endOnNextLine = false) }
+
+    val firstLine = fitEditTimeFontSize(firstLineWidth, startWidthAtBase, timePadding + rangeGap + dashWidth)
+    val secondLine = fitEditTimeFontSize(availableWidth, endWidthAtBase, timePadding)
+    val size = minOf(firstLine ?: EDIT_TIME_MIN_FONT_SIZE_SP, secondLine ?: EDIT_TIME_MIN_FONT_SIZE_SP)
+    return EditTimeRowArrangement(size, endOnNextLine = true)
 }
 
 /**
- * 時刻の範囲（通常アラームは時刻1つ）と有効・無効スイッチの行。
+ * 時刻の範囲（通常アラームは時刻1つ）と有効・無効スイッチの行。スイッチはいつも1行目の右端に置く。
  *
- * 標準の文字サイズでは時刻とスイッチを1行に並べる。文字を大きくして入りきらないときは、
- * スイッチを「このタームを使う」の文字付きで次の行へ移し、それでも入らなければ終了時刻も次の行へ送る。
+ * 標準の文字サイズで幅が足りれば今までどおりの大きさで並べる。文字を大きくしたり画面が狭かったりして入りきらないときは、
+ * 時刻の文字をスイッチの分を除いた幅に入るまで縮める。下限まで縮めても入らなければ、終了時刻を次の行へ送る。
  * 入るかどうかは、実際の幅と時刻の文字を測った幅で決める。
  */
 @Composable
@@ -166,27 +224,20 @@ internal fun EditTimeRow(
     val dashStyle = LocalTextStyle.current.copy(fontSize = EDIT_TIME_DASH_FONT_SIZE)
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val arrangement = remember(isSingleAlarm, startText, endText, density, dashStyle, constraints.maxWidth) {
-            // 時刻の文字の幅。押せる範囲の左右の余白を含める
-            fun timeWidth(text: String): Float =
-                textMeasurer.measure(text, EDIT_TIME_TEXT_STYLE, maxLines = 1, softWrap = false).size.width +
-                    with(density) { (EDIT_TIME_TEXT_HORIZONTAL_PADDING * 2).toPx() }
-            val rangeWidth = if (isSingleAlarm) {
-                timeWidth(startText)
-            } else {
-                val dashWidth = textMeasurer.measure(
-                    "–",
-                    dashStyle,
-                    maxLines = 1,
-                    softWrap = false,
-                ).size.width
-                timeWidth(startText) + timeWidth(endText) + dashWidth +
-                    with(density) { (EDIT_TIME_RANGE_GAP * 2).toPx() }
+            // 標準の大きさで測った文字の幅。縮めたときの幅はこれに比例する
+            fun measuredWidth(text: String, style: TextStyle): Float =
+                textMeasurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toFloat()
+            with(density) {
+                chooseEditTimeRowArrangement(
+                    availableWidth = constraints.maxWidth.toFloat(),
+                    switchWidth = (EDIT_SWITCH_TOUCH_WIDTH + EDIT_TIME_SWITCH_MIN_GAP).toPx(),
+                    startWidthAtBase = measuredWidth(startText, EDIT_TIME_TEXT_STYLE),
+                    endWidthAtBase = if (isSingleAlarm) null else measuredWidth(endText, EDIT_TIME_TEXT_STYLE),
+                    dashWidth = if (isSingleAlarm) 0f else measuredWidth("–", dashStyle),
+                    timePadding = (EDIT_TIME_TEXT_HORIZONTAL_PADDING * 2).toPx(),
+                    rangeGap = EDIT_TIME_RANGE_GAP.toPx(),
+                )
             }
-            chooseEditTimeRowArrangement(
-                availableWidth = constraints.maxWidth.toFloat(),
-                rangeWidth = rangeWidth,
-                switchWidth = with(density) { (EDIT_SWITCH_TOUCH_WIDTH + EDIT_TIME_SWITCH_MIN_GAP).toPx() },
-            )
         }
 
         // 数字だけではどの時刻か分からないため、読み上げる名前を付ける
@@ -195,43 +246,46 @@ internal fun EditTimeRow(
             startText,
         )
         val endDescription = stringResource(R.string.term_edit_end_time_description, endText)
-        // スイッチの名前。横に並べるときは読み上げ名に、別の行へ移すときは見える説明の文字に使う
+        // 絵だけでは何のスイッチか分からないため、読み上げる名前を付ける（画面には出さない）
         val enabledLabel = stringResource(
             if (isSingleAlarm) R.string.alarm_edit_enabled_label else R.string.term_edit_enabled_label,
         )
-        val dash = @Composable {
-            // 前後の時刻を「開始時刻」「終了時刻」と読むため、区切りの記号は読ませない
-            Text(
-                text = "–",
-                style = dashStyle,
-                color = MaterialTheme.customColors.subtleText,
-                modifier = Modifier.clearAndSetSemantics {},
-            )
-        }
+        val fontSizeSp = arrangement.timeFontSizeSp
 
-        // 開始〜終了を1行に並べた形。通常アラームは時刻1つ
-        val timeRange = @Composable {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(EDIT_TIME_RANGE_GAP),
-            ) {
-                EditTimeText(text = startText, contentDescription = startDescription, onClick = onStartClick)
-                if (!isSingleAlarm) {
-                    dash()
-                    EditTimeText(text = endText, contentDescription = endDescription, onClick = onEndClick)
-                }
-            }
-        }
-
-        if (arrangement == EditTimeRowArrangement.INLINE) {
-            // 標準の文字サイズでは今までどおり右端にスイッチを置く
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                timeRange()
-                // 絵だけでは何のスイッチか分からないため、読み上げる名前を付ける
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(EDIT_TIME_RANGE_GAP),
+                ) {
+                    EditTimeText(
+                        text = startText,
+                        contentDescription = startDescription,
+                        onClick = onStartClick,
+                        fontSizeSp = fontSizeSp,
+                    )
+                    if (!isSingleAlarm) {
+                        // 前後の時刻を「開始時刻」「終了時刻」と読むため、区切りの記号は読ませない
+                        Text(
+                            text = "–",
+                            style = dashStyle,
+                            color = MaterialTheme.customColors.subtleText,
+                            modifier = Modifier.clearAndSetSemantics {},
+                        )
+                        if (!arrangement.endOnNextLine) {
+                            EditTimeText(
+                                text = endText,
+                                contentDescription = endDescription,
+                                onClick = onEndClick,
+                                fontSizeSp = fontSizeSp,
+                            )
+                        }
+                    }
+                }
                 TermAlarmSwitch(
                     checked = enabled,
                     onCheckedChange = onEnabledChange,
@@ -240,72 +294,36 @@ internal fun EditTimeRow(
                     animated = true,
                 )
             }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (arrangement == EditTimeRowArrangement.STACKED && !isSingleAlarm) {
-                    // 終了時刻を次の行へ送る。「–」は開始時刻の後ろに残し、範囲であることを示す
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(EDIT_TIME_RANGE_GAP),
-                    ) {
-                        EditTimeText(text = startText, contentDescription = startDescription, onClick = onStartClick)
-                        dash()
-                    }
-                    EditTimeText(text = endText, contentDescription = endDescription, onClick = onEndClick)
-                } else {
-                    timeRange()
-                }
-
-                // スイッチだけを別の行へ移すと何の切り替えか分からないため、説明の文字を付ける。
-                // 説明とスイッチを1つの切り替えとして読ませるため、行全体で切り替えを受け持つ
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .toggleable(
-                            value = enabled,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = ripple(),
-                            role = Role.Switch,
-                            onValueChange = onEnabledChange,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(EDIT_TIME_SWITCH_MIN_GAP),
-                ) {
-                    Text(
-                        text = enabledLabel,
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TermAlarmSwitch(
-                        checked = enabled,
-                        onCheckedChange = null,
-                        offTrackColor = MaterialTheme.colorScheme.outlineVariant,
-                        animated = true,
-                    )
-                }
+            if (!isSingleAlarm && arrangement.endOnNextLine) {
+                EditTimeText(
+                    text = endText,
+                    contentDescription = endDescription,
+                    onClick = onEndClick,
+                    fontSizeSp = fontSizeSp,
+                )
             }
         }
     }
 }
 
 /**
- * 編集シートの見出しの行（高さ48dp）。左端に閉じる操作、続けて見出しを置く。
- * 保存とは別の出口を常に見える位置へ置き、間違えて開いたときにも閉じられるようにする。
+ * 編集シートの上端の段（高さ48dp）。中央に持ち手、左端に閉じる操作を置く。
+ * 保存とは別の出口を、シートの高さを増やさずに常に見える位置へ置くため、持ち手と同じ段に並べる。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun EditSheetHeader(title: String, onCloseClick: () -> Unit) {
-    Row(
+internal fun EditSheetTopBar(onCloseClick: () -> Unit) {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            // 閉じるアイコンの見た目の左端を、下の中身の左端(20dp)へ揃える
-            .padding(start = 8.dp, end = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .heightIn(min = 48.dp),
     ) {
+        BottomSheetDefaults.DragHandle(modifier = Modifier.align(Alignment.Center))
         Box(
             modifier = Modifier
+                .align(Alignment.CenterStart)
+                // 閉じるアイコンの見た目の左端を、下の中身の左端(20dp)へ揃える
+                .padding(start = 8.dp)
                 .size(48.dp)
                 .clip(CircleShape)
                 .clickable(
@@ -323,11 +341,6 @@ internal fun EditSheetHeader(title: String, onCloseClick: () -> Unit) {
                 tint = MaterialTheme.customColors.subtleText,
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
     }
 }
 
@@ -448,11 +461,12 @@ internal fun EditSettingRow(
 }
 
 /**
- * 見出しと値を、折り返さずに隙間を空けて1行へ並べられるか。設定行で値を横に置くか下の行へ回すかの判断に使う。
+ * 2つの要素を、折り返さずに隙間を空けて横に並べられるか。
+ * 設定行で値を横に置くか下の行へ回すか、ダイアログのボタンを横に並べるか縦に積むかの判断に使う。
  * 画面から切り離し、境目を単体テストで確かめられるようにする。幅はどれも同じ単位(px)で渡す。
  */
-internal fun titleAndValueFitOnOneLine(titleWidth: Int, valueWidth: Int, gap: Int, availableWidth: Int): Boolean =
-    titleWidth + gap + valueWidth <= availableWidth
+internal fun fitsSideBySide(firstWidth: Int, secondWidth: Int, gap: Int, availableWidth: Int): Boolean =
+    firstWidth + gap + secondWidth <= availableWidth
 
 /**
  * 見出しと値の2つを並べる。見出しの幅と値の幅の合計が入るときは横に並べて値を右端へ寄せ、
@@ -476,7 +490,7 @@ private fun TitleValueLayout(
         val valueWidth = valueMeasurable.maxIntrinsicWidth(Constraints.Infinity)
         val childConstraints = Constraints(maxWidth = width)
 
-        if (titleAndValueFitOnOneLine(titleWidth, valueWidth, gapPx, width)) {
+        if (fitsSideBySide(titleWidth, valueWidth, gapPx, width)) {
             // 1行に入る: 見出しは左、値は右端。高さの違いは中央で揃える
             val title = titleMeasurable.measure(childConstraints)
             val value = valueMeasurable.measure(Constraints(maxWidth = width - title.width - gapPx))

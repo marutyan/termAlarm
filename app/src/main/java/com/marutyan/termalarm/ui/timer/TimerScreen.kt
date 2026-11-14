@@ -71,6 +71,8 @@ import com.marutyan.termalarm.ui.theme.pressScaleEffect
 import com.marutyan.termalarm.ui.theme.timerAddFadeSpec
 import com.marutyan.termalarm.ui.theme.timerAddSlideSpec
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** 右下に追加ボタンを浮かせる際のサイズ(dp)。設計図 design/Timer.dc.html に合わせるために定義する。 */
 val TIMER_ADD_BUTTON_SIZE = 60.dp
@@ -110,11 +112,17 @@ internal fun shouldShowTimerKeypad(timers: List<TimerState>?, isAddRequested: Bo
 @Composable
 fun TimerScreen(
     viewModel: TimerViewModel,
+    // 下の帯の「タイマー」をもう一度押した知らせ。追加画面を開いていたら一覧へ戻す
+    tabReselections: Flow<Unit> = emptyFlow(),
     onOpenSettings: () -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
 ) {
     var showAddScreen by rememberSaveable { mutableStateOf(false) }
+    // 追加画面を閉じる操作は置かないため、戻る操作のほか、下の帯の「タイマー」をもう一度押しても一覧へ戻す
+    LaunchedEffect(tabReselections) {
+        tabReselections.collect { showAddScreen = false }
+    }
     // 読み込みが終わるまではnull。0件かどうかがまだ決まっていないことを表す
     val loadedTimers by viewModel.timers.collectAsStateWithLifecycle()
     val timers = loadedTimers.orEmpty()
