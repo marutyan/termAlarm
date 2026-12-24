@@ -86,7 +86,6 @@ fun AlarmsScreen(
         previousCount = alarms.size
     }
 
-
     // 画面上部の帯。スクロールの外へ置き、どの画面でも同じ位置に固定する
     Column(modifier = modifier.fillMaxSize()) {
         TermAlarmTopBar(
@@ -94,61 +93,60 @@ fun AlarmsScreen(
             onOpenPrivacyPolicy = onOpenPrivacyPolicy,
             onOpenAbout = onOpenAbout,
         )
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(start = SCREEN_HORIZONTAL_PADDING, end = SCREEN_HORIZONTAL_PADDING, bottom = 24.dp),
-    ) {
-
-        Spacer(modifier = Modifier.height(TOP_BAR_CONTENT_GAP))
-
-        // 1. 見出し「アラーム」。28sp、太さ300
-        Text(
-            text = stringResource(R.string.alarms_title),
-            style = TextStyle(
-                fontFamily = FontFamily.Default,
-                fontWeight = FontWeight.W300,
-                fontSize = 28.sp,
-                lineHeight = 36.sp,
-                letterSpacing = (-0.01).em,
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // 2. 説明の1行。13sp、薄い文字の色
-        Text(
-            text = stringResource(R.string.alarms_subtitle),
-            style = TextStyle(
-                fontFamily = FontFamily.Default,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                color = MaterialTheme.customColors.subtleText,
-            ),
-        )
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // 3. アラームのカード一覧と「アラームを追加」
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(start = SCREEN_HORIZONTAL_PADDING, end = SCREEN_HORIZONTAL_PADDING, bottom = 24.dp),
         ) {
-            alarms.forEach { schedule ->
-                AlarmCard(
-                    schedule = schedule,
-                    timePattern = timePattern,
-                    onToggleEnabled = { enabled -> viewModel.toggleEnabled(schedule, enabled) },
-                    onClick = { onEditAlarm(schedule.id) },
-                )
-            }
+            Spacer(modifier = Modifier.height(TOP_BAR_CONTENT_GAP))
 
-            // 4. 「アラームを追加」。高さ56dp、破線の枠
-            AddAlarmButton(onClick = onAddAlarm)
+            // 1. 見出し「アラーム」。28sp、太さ300
+            Text(
+                text = stringResource(R.string.alarms_title),
+                style = TextStyle(
+                    fontFamily = FontFamily.Default,
+                    fontWeight = FontWeight.W300,
+                    fontSize = 28.sp,
+                    lineHeight = 36.sp,
+                    letterSpacing = (-0.01).em,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 2. 説明の1行。13sp、薄い文字の色
+            Text(
+                text = stringResource(R.string.alarms_subtitle),
+                style = TextStyle(
+                    fontFamily = FontFamily.Default,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.customColors.subtleText,
+                ),
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // 3. アラームのカード一覧と「アラームを追加」
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                alarms.forEach { schedule ->
+                    AlarmCard(
+                        schedule = schedule,
+                        timePattern = timePattern,
+                        onToggleEnabled = { enabled -> viewModel.toggleEnabled(schedule, enabled) },
+                        onClick = { onEditAlarm(schedule.id) },
+                    )
+                }
+
+                // 4. 「アラームを追加」。高さ56dp、破線の枠
+                AddAlarmButton(onClick = onAddAlarm)
+            }
         }
-    }
     }
 }
 
