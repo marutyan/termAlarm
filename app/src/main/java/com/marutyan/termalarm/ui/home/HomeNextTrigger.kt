@@ -42,9 +42,10 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.domain.AlarmSchedule
+import com.marutyan.termalarm.domain.NextRing
 import com.marutyan.termalarm.domain.calculateOccurrenceOffsets
 import com.marutyan.termalarm.domain.canEndTodaySession
-import com.marutyan.termalarm.domain.nextTrigger
+import com.marutyan.termalarm.domain.nextRing
 import com.marutyan.termalarm.domain.occurrenceCount
 import com.marutyan.termalarm.domain.remainingOccurrenceCount
 import com.marutyan.termalarm.domain.sessionStartDate
@@ -74,31 +75,19 @@ internal fun NextTriggerSection(
     timePattern: String,
     onEndTodayTerm: (Long) -> Unit,
 ) {
-    // 次に鳴動予定のタームを抽出する。有効で次回鳴動があるものの中で最も近いものを採用する。
-    val activeSchedule = remember(terms, now) {
-        terms.filter { it.enabled && nextTrigger(it, now) != null }
-            .minByOrNull { schedule ->
-                nextTrigger(schedule, now)?.toEpochSecond() ?: Long.MAX_VALUE
-            }
-    }
-    val nextTriggerTime = remember(activeSchedule, now) { activeSchedule?.let { nextTrigger(it, now) } }
+    val next = remember(terms, now) { nextRing(terms, now) }
 
     val context = LocalContext.current
     val reduceMotion = remember(context) { isReduceMotionEnabled(context) }
 
-    val isNextTriggerVisible = activeSchedule != null && nextTriggerTime != null
-    var lastActiveSchedule by remember { mutableStateOf<AlarmSchedule?>(null) }
-    var lastNextTriggerTime by remember { mutableStateOf<ZonedDateTime?>(null) }
-    if (activeSchedule != null && nextTriggerTime != null) {
-        lastActiveSchedule = activeSchedule
-        lastNextTriggerTime = nextTriggerTime
-    }
-    val currentSchedule = activeSchedule ?: lastActiveSchedule
-    val currentNextTriggerTime = nextTriggerTime ?: lastNextTriggerTime
+    // 畳んでいる間に出し続ける、直前の内容
+    var lastNext by remember { mutableStateOf<NextRing?>(null) }
+    if (next != null) lastNext = next
+    val shown = next ?: lastNext
 
     // 出入り時は上から開閉して下の一覧を滑らかに動かす
     AnimatedVisibility(
-        visible = isNextTriggerVisible,
+        visible = next != null,
         enter = if (reduceMotion) {
             EnterTransition.None
         } else {
@@ -116,10 +105,10 @@ internal fun NextTriggerSection(
             )
         },
     ) {
-        if (currentSchedule != null && currentNextTriggerTime != null) {
+        if (shown != null) {
             NextTriggerContent(
-                schedule = currentSchedule,
-                nextTriggerTime = currentNextTriggerTime,
+                schedule = shown.schedule,
+                nextTriggerTime = shown.triggerAt,
                 now = now,
                 timePattern = timePattern,
                 onEndTodayTerm = onEndTodayTerm,

@@ -52,7 +52,7 @@ import com.marutyan.termalarm.MainActivity
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.domain.AlarmSchedule
-import com.marutyan.termalarm.domain.nextTrigger
+import com.marutyan.termalarm.domain.nextRing
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -131,23 +131,13 @@ internal fun buildWidgetContent(
     now: ZonedDateTime,
     timePattern: String,
 ): WidgetContent {
-    val next = nextWidgetAlarmTrigger(schedules, now)
+    val next = nextRing(schedules, now)?.triggerAt
     val timeFormat = DateTimeFormatter.ofPattern(timePattern)
     return WidgetContent(
         date = now.format(DATE_FORMAT),
         nextTime = next?.let { "${it.format(timeFormat)}(${it.format(DAY_OF_WEEK_FORMAT)})" },
     )
 }
-
-/**
- * 有効なタームの中から、指定日時より後で最も早く鳴る日時を求める関数。
- * ウィジェットの表示と次回の描き直しの予約（WidgetUpdateScheduler）で同じ判定を使い、表示と予約の食い違いを防ぐ。
- */
-internal fun nextWidgetAlarmTrigger(schedules: List<AlarmSchedule>, now: ZonedDateTime): ZonedDateTime? =
-    schedules
-        .filter { it.enabled }
-        .mapNotNull { nextTrigger(it, now) }
-        .minOrNull()
 
 /**
  * データベースからタームを読み、次に鳴る日時を求める関数。次回の描き直しの予約に用いる。
@@ -162,7 +152,7 @@ internal suspend fun loadNextWidgetAlarmTrigger(context: Context, now: ZonedDate
         Log.w(WIDGET_LOG_TAG, "タームの読み込みに失敗したため、次の鳴動を予約に含めない", e)
         return null
     }
-    return nextWidgetAlarmTrigger(schedules, now)
+    return nextRing(schedules, now)?.triggerAt
 }
 
 /**

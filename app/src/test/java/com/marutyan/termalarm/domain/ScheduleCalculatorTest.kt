@@ -168,6 +168,38 @@ class ScheduleCalculatorTest {
         assertEquals(ZonedDateTime.of(nextMonday, java.time.LocalTime.of(7, 0), TOKYO), nextTrigger(s, mondayMorning))
     }
 
+    // --- 複数のタームから次に鳴るものを選ぶ ---
+
+    @Test
+    fun `次の鳴動は無効なタームを除いて最も早いものを選ぶ`() {
+        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, TOKYO)
+        val disabled = schedule(7 * 60, 7 * 60, 1, enabled = false)
+        val eight = schedule(8 * 60, 8 * 60, 1)
+        val nine = schedule(9 * 60, 9 * 60, 1)
+
+        // 7:00 のタームは無効なので、8:00 が選ばれる
+        val expected = NextRing(eight, ZonedDateTime.of(2026, 9, 16, 8, 0, 0, 0, TOKYO))
+        assertEquals(expected, nextRing(listOf(disabled, nine, eight), now))
+    }
+
+    @Test
+    fun `有効なタームが無いときは次の鳴動なしになる`() {
+        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, TOKYO)
+
+        assertNull(nextRing(listOf(schedule(7 * 60, 7 * 60, 1, enabled = false)), now))
+        assertNull(nextRing(emptyList(), now))
+    }
+
+    @Test
+    fun `同じ時刻に鳴るタームは並び順で先のものを選ぶ`() {
+        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, TOKYO)
+        val first = schedule(8 * 60, 9 * 60, 5)
+        val second = schedule(8 * 60, 9 * 60, 10)
+
+        assertEquals(first, nextRing(listOf(first, second), now)?.schedule)
+        assertEquals(second, nextRing(listOf(second, first), now)?.schedule)
+    }
+
     // --- 残り鳴動回数（現在鳴っている回を含めない） ---
 
     @Test

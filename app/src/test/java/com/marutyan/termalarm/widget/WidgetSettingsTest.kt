@@ -238,31 +238,6 @@ class WidgetSettingsTest {
     }
 
     @Test
-    fun `次の鳴動は無効なタームを除いて最も早いものを選ぶ`() {
-        val zone = ZoneId.of("Asia/Tokyo")
-        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, zone)
-        val schedules = listOf(
-            schedule(id = 1, minutes = 7 * 60, enabled = false),
-            schedule(id = 2, minutes = 8 * 60, enabled = true),
-            schedule(id = 3, minutes = 9 * 60, enabled = true),
-        )
-
-        val actual = nextWidgetAlarmTrigger(schedules, now)
-
-        // 7:00 のタームは無効なので、8:00 が選ばれる
-        assertEquals(ZonedDateTime.of(2026, 9, 16, 8, 0, 0, 0, zone), actual)
-    }
-
-    @Test
-    fun `有効なタームが無いときは次の鳴動なしになる`() {
-        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, ZoneId.of("Asia/Tokyo"))
-        val schedules = listOf(schedule(id = 1, minutes = 7 * 60, enabled = false))
-
-        assertNull(nextWidgetAlarmTrigger(schedules, now))
-        assertNull(nextWidgetAlarmTrigger(emptyList(), now))
-    }
-
-    @Test
     fun `表示する月日と次の鳴動を今の日時から作る`() {
         // 2026-09-16 は水曜日
         val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, ZoneId.of("Asia/Tokyo"))

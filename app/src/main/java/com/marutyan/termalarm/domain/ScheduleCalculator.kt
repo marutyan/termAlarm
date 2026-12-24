@@ -121,6 +121,19 @@ fun nextTrigger(schedule: AlarmSchedule, now: ZonedDateTime): ZonedDateTime? {
     return null
 }
 
+/** 次に鳴るタームと、その鳴る時刻の組。ホームが時刻と一緒にタームの範囲や残り回数も出せるよう、組にして返す。 */
+data class NextRing(val schedule: AlarmSchedule, val triggerAt: ZonedDateTime)
+
+/**
+ * 複数のタームの中から、nowより後で最も早く鳴るものを選ぶ。鳴るものが無ければnullを返す。
+ * ホームの「次の鳴動」とウィジェット（表示と描き直しの予約）が同じタームを指すよう、選び方をここ1か所に置く。
+ * 同じ時刻に鳴るタームが複数あれば、並び順で先のものを選ぶ。
+ */
+fun nextRing(schedules: List<AlarmSchedule>, now: ZonedDateTime): NextRing? =
+    schedules
+        .mapNotNull { schedule -> nextTrigger(schedule, now)?.let { NextRing(schedule, it) } }
+        .minByOrNull { it.triggerAt.toInstant() }
+
 /**
  * 曜日を指定していないターム（一回きり）の、そのぶんが鳴り終わったかを返す。
  *
