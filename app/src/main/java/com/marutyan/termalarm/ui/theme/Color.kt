@@ -262,7 +262,7 @@ fun dynamicCustomColors(colorScheme: ColorScheme): CustomColors = CustomColors(
 
 /**
  * 端末の色（ダイナミックカラー）のプレビュー表示に用いる見本の3色。
- * 設定画面やウィジェット配置設定で壁紙連動テーマのグラデーションを描画するために用いる。
+ * 設定画面の配色の丸で、壁紙連動テーマのグラデーションを描画するために用いる。
  */
 val DynamicThemePreviewColors: List<Color> = listOf(
     Color(0xFFB79CE8),

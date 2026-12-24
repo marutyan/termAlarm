@@ -7,11 +7,13 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.marutyan.termalarm.alarm.RingingContent
+import com.marutyan.termalarm.alarm.showsEndTermCard
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.ui.theme.TermAlarmTheme
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -156,7 +158,47 @@ class RingingScreenTest {
         composeTestRule.onNodeWithText("ストップ").performClick()
         assertTrue("ストップがクリックされたこと", stopClicked)
 
-        composeTestRule.onNodeWithText("タームを終了").performClick()
-        assertTrue("ターム終了がクリックされたこと", endTermClicked)
+        // 「タームを終了」は誤操作を防ぐため800msの長押しでだけ動く。短いタップでは動かないので、それより長く押す
+        composeTestRule.onNodeWithText("タームを終了").performTouchInput { longClick(durationMillis = 1_000) }
+        composeTestRule.waitForIdle()
+        assertTrue("ターム終了が長押しで実行されたこと", endTermClicked)
+    }
+
+    // showEndTermにfalseを渡すと「タームを終了」のカードを出さない。
+    // 通常アラームでfalseになることは、判定の関数showsEndTermCardを単体テスト(RingingSessionTest)で確かめる
+    @Test
+    fun showEndTermがfalseならタームを終了を出さない() {
+        val schedule = AlarmSchedule(
+            id = 1L,
+            startMinutes = 7 * 60,
+            endMinutes = 7 * 60,
+            startIntervalMinutes = 5,
+            endIntervalMinutes = 5,
+            repeatDays = setOf(DayOfWeek.MONDAY),
+            label = "",
+            enabled = true,
+        )
+        val occurrenceAt = ZonedDateTime.of(LocalDate.now(), LocalTime.of(7, 0), ZoneId.systemDefault())
+
+        composeTestRule.setContent {
+            TermAlarmTheme {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    RingingContent(
+                        schedule = schedule,
+                        occurrenceAt = occurrenceAt,
+                        totalCount = 1,
+                        remainingCount = 0,
+                        currentOccurrence = 1,
+                        currentOccurrenceIndex = 0,
+                        onStop = {},
+                        onEndTerm = {},
+                        showEndTerm = showsEndTermCard(schedule),
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("ストップ").assertExists()
+        composeTestRule.onNodeWithText("タームを終了").assertDoesNotExist()
     }
 }

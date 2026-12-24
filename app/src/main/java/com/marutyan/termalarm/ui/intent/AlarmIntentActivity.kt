@@ -7,22 +7,22 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.marutyan.termalarm.MainActivity
 import com.marutyan.termalarm.alarm.AlarmScheduler
+import com.marutyan.termalarm.alarm.RingingActivity
 import com.marutyan.termalarm.alarm.RingingService
-import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.domain.AlarmSchedule
-import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_ALARM_ID
+import com.marutyan.termalarm.ui.navigation.EXTRA_DEEPLINK_STANDARD_ALARM_ID
 import java.time.DayOfWeek
 import java.util.Calendar
 import kotlinx.coroutines.launch
 
 // start==endの単発アラームに必要なintervalMinutesの値。occurrenceCount()はspan==0のとき
-// intervalMinutesの値に関わらず常に1回になるため、鳴動回数には影響しない(docs/SPEC.md「鳴動回数」)
+// intervalMinutesの値に関わらず常に1回になるため、鳴動回数には影響しない(docs/SPEC.md「計算規則」)
 private const val DEGENERATE_INTERVAL_MINUTES = 5
 
 /**
- * 純正時計アプリを置き換えるための外部インテント(SET_ALARM/SHOW_ALARMS/DISMISS_ALARM/SNOOZE_ALARM)の受け口。
+ * 音声操作や他のアプリからの外部インテント(SET_ALARM/SHOW_ALARMS/DISMISS_ALARM/SNOOZE_ALARM)の受け口。
  * 画面を持たず、必要なときだけMainActivityへ委譲するか、鳴動中のRingingServiceへ操作を送って即finishする
- * (docs/SPEC.md「純正アプリを置き換えるために必要なもの」)。
+ * (docs/SPEC.md「外部からの受け口」)。
  */
 class AlarmIntentActivity : ComponentActivity() {
 
@@ -32,23 +32,34 @@ class AlarmIntentActivity : ComponentActivity() {
             AlarmClock.ACTION_SET_ALARM -> handleSetAlarm(intent)
             AlarmClock.ACTION_SHOW_ALARMS -> openMain(deepLinkAlarmId = null)
             // SEARCH_MODEは扱わない。鳴っているアラームを止めるだけの単純な動作にする
-            // (実装が重くなるため。docs/SPEC.mdでも許容されている簡略化)
-            AlarmClock.ACTION_DISMISS_ALARM -> {
-                startService(RingingService.stopIntent(this))
-                finish()
-            }
-            AlarmClock.ACTION_SNOOZE_ALARM -> {
-                // スヌーズは作らないため、その回を止めるだけにする(docs/SPEC.md「スヌーズ」)
-                startService(RingingService.stopIntent(this))
-                finish()
-            }
+            // (条件に合うアラームを探す処理は、実装の重さに見合わないため作らない)
+            AlarmClock.ACTION_DISMISS_ALARM -> stopRingingOrOpenScreen()
+            // スヌーズは作らないため、その回を止めるだけにする(docs/SPEC.md「外部からの受け口」)。
+            // 止める扱いなので、問題を出す回ではDISMISSと同じく止めずに鳴動画面を開く
+            AlarmClock.ACTION_SNOOZE_ALARM -> stopRingingOrOpenScreen()
             else -> finish()
         }
     }
 
-    // SET_ALARMを処理する。時刻の指定が無ければ編集画面を開く(純正と同じ挙動)。
+    /**
+     * 外部アプリからの停止要求を処理する。問題を出さない回は今までどおり止める。
+     * 問題を出す回(読み込み中で分からない回を含む)は止めずに鳴動画面を開き、その場でミッションに答えられるようにする。
+     * 止めてしまうとミッションを飛ばせ、何もしないと利用者は止まらない理由が分からないため。
+     * サービス側も正解以外の要求では問題を出す回を止めないので、ここでの判定が古くても飛ばされることはない。
+     */
+    private fun stopRingingOrOpenScreen() {
+        val ringing = RingingService.currentRinging.value
+        if (ringing != null && ringing.requiresChallenge != false) {
+            startActivity(RingingActivity.launchIntent(this, ringing.occurrence))
+        } else {
+            startService(RingingService.stopIntent(this))
+        }
+        finish()
+    }
+
+    // SET_ALARMを処理する。時刻の指定が無ければ通常アラームの新規作成画面を開く(純正と同じ挙動)。
     // 時刻があれば開始==終了の単発アラームとして保存し、EXTRA_SKIP_UIがtrueなら画面を出さず終了、
-    // falseなら保存した内容を確認・編集できるよう編集画面を開く(docs/SPEC.md「SET_ALARMの扱い」)
+    // falseなら保存した内容を確認・編集できるよう通常アラームの編集画面を開く(docs/SPEC.md「外部からの受け口」)
     private fun handleSetAlarm(intent: Intent) {
         if (!intent.hasExtra(AlarmClock.EXTRA_HOUR)) {
             openMain(deepLinkAlarmId = NEW_ALARM_ID)
@@ -56,7 +67,12 @@ class AlarmIntentActivity : ComponentActivity() {
         }
         val hour = intent.getIntExtra(AlarmClock.EXTRA_HOUR, 0)
         val minute = intent.getIntExtra(AlarmClock.EXTRA_MINUTES, 0)
-        val totalMinutes = hour * 60 + minute
+        // 範囲外の時刻は保存しない。他のアプリから任意の値が届き、そのまま保存すると
+        // 鳴動時刻の計算が1日の範囲を外れる
+        val totalMinutes = setAlarmMinutesOfDay(hour, minute) ?: run {
+            finish()
+            return
+        }
         val schedule = AlarmSchedule(
             id = 0L,
             startMinutes = totalMinutes,
@@ -74,20 +90,19 @@ class AlarmIntentActivity : ComponentActivity() {
 
         val skipUi = intent.getBooleanExtra(AlarmClock.EXTRA_SKIP_UI, false)
         lifecycleScope.launch {
-            val repository = Repositories.alarm(applicationContext)
-            val savedId = repository.add(schedule)
-            // 作成しただけでは鳴らない。必ず次回の予約を反映する(呼び忘れると永久に鳴らない不具合になる)
-            AlarmScheduler.reschedule(applicationContext, savedId)
+            // 保存と予約を対にして行う入口を通す。画面から作るタームと同じ規則で、次回の予約まで入る
+            val savedId = AlarmScheduler.addSchedule(applicationContext, schedule)
             if (skipUi) finish() else openMain(deepLinkAlarmId = savedId)
         }
     }
 
     // MainActivityを起動してこの透明なActivityを終える。deepLinkAlarmIdがnullなら通常起動(一覧)、
-    // NEW_ALARM_IDなら新規作成画面、0以上ならそのidの編集画面へ直接遷移する(TermAlarmNavHost側で解釈する)
+    // NEW_ALARM_IDなら通常アラームの新規作成画面、0以上ならそのidの通常アラームの編集画面を、
+    // 通常アラームのタブで開く(TermAlarmNavHost側で解釈する)
     private fun openMain(deepLinkAlarmId: Long?) {
         startActivity(
             Intent(this, MainActivity::class.java).apply {
-                if (deepLinkAlarmId != null) putExtra(EXTRA_DEEPLINK_ALARM_ID, deepLinkAlarmId)
+                if (deepLinkAlarmId != null) putExtra(EXTRA_DEEPLINK_STANDARD_ALARM_ID, deepLinkAlarmId)
             },
         )
         finish()
@@ -99,6 +114,15 @@ class AlarmIntentActivity : ComponentActivity() {
     }
 }
 
+/**
+ * SET_ALARMで受け取った時と分を、0:00からの経過分に直す。
+ * 時が0〜23、分が0〜59の範囲に無ければnullを返す。外部から届く値なので範囲を確かめてから使う。
+ */
+internal fun setAlarmMinutesOfDay(hour: Int, minute: Int): Int? {
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return hour * 60 + minute
+}
+
 // SET_ALARMのEXTRA_DAYSはjava.util.Calendarの曜日定数(日曜=1)の配列で渡されるため、
 // domainのDayOfWeek(月曜=1〜日曜=7)へ変換する
 private fun daysExtraToDayOfWeekSet(intent: Intent): Set<DayOfWeek> {
@@ -106,6 +130,7 @@ private fun daysExtraToDayOfWeekSet(intent: Intent): Set<DayOfWeek> {
     return calendarDays.mapNotNull(::calendarDayToDayOfWeek).toSet()
 }
 
+// Calendarの曜日定数1つをDayOfWeekへ変換する。外部から届く値なので、曜日に当たらなければnullを返して捨てる
 private fun calendarDayToDayOfWeek(calendarDay: Int): DayOfWeek? = when (calendarDay) {
     Calendar.MONDAY -> DayOfWeek.MONDAY
     Calendar.TUESDAY -> DayOfWeek.TUESDAY

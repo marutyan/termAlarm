@@ -46,7 +46,7 @@ class WakeRecordRepositoryTest {
         assertEquals(1L, id)
 
         // 読み出して検証
-        val sessions = repository.getAllSessions(TOKYO)
+        val sessions = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first()
         assertEquals(1, sessions.size)
 
         val session = sessions[0]
@@ -70,7 +70,7 @@ class WakeRecordRepositoryTest {
             occurrenceIndex = 1,
         )
 
-        val updatedSessions = repository.getAllSessions(TOKYO)
+        val updatedSessions = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first()
         assertEquals(1, updatedSessions.size)
         assertEquals(2, updatedSessions[0].rings.size)
 
@@ -111,20 +111,10 @@ class WakeRecordRepositoryTest {
         }
 
         // 期間を day2(2026-09-08) から day4(2026-09-12) に指定して取得
-        val filtered = repository.getSessionsBetween(day2, day4, TOKYO)
+        val filtered = repository.observeSessionsBetween(day2, day4, TOKYO).first()
 
         // 範囲内の3件(day2, day3, day4)のみが返ることを検証
-        assertEquals(3, filtered.size)
-        assertEquals(day2, filtered[0].sessionStart)
-        assertEquals(day3, filtered[1].sessionStart)
-        assertEquals(day4, filtered[2].sessionStart)
-
-        // Flow版の observeSessionsBetween でも同様に範囲内のみが得られることを検証
-        val flowFiltered = repository.observeSessionsBetween(day2, day4, TOKYO).first()
-        assertEquals(3, flowFiltered.size)
-        assertEquals(day2, flowFiltered[0].sessionStart)
-        assertEquals(day3, flowFiltered[1].sessionStart)
-        assertEquals(day4, flowFiltered[2].sessionStart)
+        assertEquals(listOf(day2, day3, day4), filtered.map { it.sessionStart })
     }
 
     /**
@@ -159,7 +149,7 @@ class WakeRecordRepositoryTest {
             occurrenceIndex = 0,
         )
 
-        val session = repository.getAllSessions(TOKYO).single()
+        val session = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first().single()
         assertEquals(first, session.rangeStartAt)
         assertEquals(42L, session.alarmId)
     }
@@ -193,11 +183,70 @@ class WakeRecordRepositoryTest {
             occurrenceIndex = 0,
         )
 
-        val sessions = repository.getAllSessions(TOKYO)
+        val sessions = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first()
         assertEquals(2, sessions.size)
         // 同じ日のときは範囲の開始が早い方を先に並べる
         assertEquals(listOf(1L, 2L), sessions.map { it.alarmId })
         assertEquals(morning, sessions[0].rangeStartAt)
         assertEquals(night, sessions[1].rangeStartAt)
+    }
+
+    /**
+     * stopMethod列に未知の文字列が入っていても読み出しで落ちず、TAPとして扱われることを検証する。
+     */
+    @Test
+    fun `未知の停止方法の文字列はTAPとして読み出されること`() = runTest {
+        val repository = WakeRecordRepository(FakeRingRecordDao())
+        val sessionDate = LocalDate.of(2026, 9, 13)
+        val scheduled = ZonedDateTime.of(sessionDate, java.time.LocalTime.of(7, 0), TOKYO)
+
+        repository.record(
+            alarmId = 1L,
+            sessionStart = sessionDate.toEpochDay(),
+            scheduledAt = scheduled.toInstant().toEpochMilli(),
+            stoppedAt = scheduled.toInstant().toEpochMilli(),
+            stopMethod = "UNKNOWN_METHOD",
+            occurrenceIndex = 0,
+        )
+
+        val ring = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first().single().rings.single()
+        assertEquals(StopMethod.TAP, ring.stopMethod)
+    }
+
+    /**
+     * 二度寝チェックの鳴動が通常の回と分けて読み出され、印を指定しなかった回は通常の回として残ることを検証する。
+     */
+    @Test
+    fun `二度寝チェックの記録は通常の回と分けて読み出されること`() = runTest {
+        val repository = WakeRecordRepository(FakeRingRecordDao())
+        val sessionDate = LocalDate.of(2026, 9, 13)
+        val lastRing = ZonedDateTime.of(sessionDate, java.time.LocalTime.of(7, 0), TOKYO)
+        val wakeCheck = lastRing.plusMinutes(5)
+
+        repository.record(
+            alarmId = 1L,
+            sessionStart = sessionDate.toEpochDay(),
+            scheduledAt = lastRing.toInstant().toEpochMilli(),
+            stoppedAt = lastRing.toInstant().toEpochMilli(),
+            stopMethod = StopMethod.TAP.name,
+            occurrenceIndex = 0,
+        )
+        repository.record(
+            alarmId = 1L,
+            sessionStart = sessionDate.toEpochDay(),
+            scheduledAt = wakeCheck.toInstant().toEpochMilli(),
+            stoppedAt = wakeCheck.toInstant().toEpochMilli(),
+            stopMethod = StopMethod.TAP.name,
+            // 二度寝チェックには、最後の回と同じ回数が入る
+            occurrenceIndex = 0,
+            isWakeCheck = true,
+        )
+
+        // 二度寝チェックは通常の回の一覧から外し、別に残す。起床の集計に混ざらないようにするため
+        val session = repository.observeSessionsBetween(sessionDate, sessionDate, TOKYO).first().single()
+        assertEquals(listOf(lastRing), session.rings.map { it.scheduledAt })
+        assertEquals(listOf(false), session.rings.map { it.isWakeCheck })
+        assertEquals(listOf(wakeCheck), session.wakeChecks.map { it.scheduledAt })
+        assertEquals(listOf(true), session.wakeChecks.map { it.isWakeCheck })
     }
 }

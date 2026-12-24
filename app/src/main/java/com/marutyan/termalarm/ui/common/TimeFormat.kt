@@ -21,7 +21,7 @@ fun clockTimePattern(withSeconds: Boolean = false): String =
     DateFormat.getBestDateTimePattern(Locale.getDefault(), if (withSeconds) "Hms" else "Hm")
 
 // AlarmSchedule.startMinutes/endMinutes(深夜0時からの経過分)を、端末の設定に合わせた表示用文字列へ変換する。
-// 一覧画面・編集画面の両方で使うため共通化する(SPEC上の計算式ではなく単なる表示整形なのでdomain/には置かない)。
+// 一覧画面・編集画面の両方で使うため共通化する(計算ではなく表示の整形なのでdomain/には置かない)。
 fun formatClockMinutes(minutesOfDay: Int, pattern: String): String =
     LocalTime.of(minutesOfDay / 60, minutesOfDay % 60)
         .format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))

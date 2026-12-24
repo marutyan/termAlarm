@@ -7,10 +7,10 @@
     <string name="ringing_notification_title">アラーム</string>
     <!-- 鳴動画面: 停止ボタン -->
     <string name="ringing_stop">停止</string>
+    <!-- 問題を出す回の鳴動通知のボタン。通知から止めるとミッションを飛ばせるため、停止の代わりに置く -->
+    <string name="ringing_open_screen">鳴動画面を開く</string>
     <string name="ringing_skip_today">このタームを終了</string>
-    <!-- 鳴動画面: 残り鳴動回数の表示。現在鳴っている回は含めない(docs/SPEC.md「追記」参照) -->
-    <!-- 鳴動画面: 次回の鳴動時刻の表示 -->
-    <!-- 鳴動画面刷新用文字列 -->
+    <!-- 鳴動画面の表示とストップの操作 -->
     <string name="ringing_occurrence_label">%1$d回目 / %2$d回</string>
     <string name="ringing_wake_check_label">二度寝チェック</string>
     <string name="ringing_volume_label">音量</string>
@@ -34,13 +34,14 @@
 
     <!-- 共通 -->
     <string name="back">戻る</string>
+    <string name="close">閉じる</string>
     <string name="cancel">キャンセル</string>
     <string name="ok">OK</string>
     <string name="save">保存</string>
     <string name="decide">決定</string>
     <string name="open_settings">設定を開く</string>
 
-    <!-- アラーム一覧画面。「今日はもう止める」の文言はringing_skip_todayを共用する -->
+    <!-- 画面上部の帯にあるメニューボタンの読み上げ名 -->
     <string name="menu_more">その他のメニュー</string>
 
     <!-- ナビゲーション項目 -->
@@ -49,7 +50,6 @@
     <string name="nav_record">記録</string>
     <string name="nav_timer">タイマー</string>
     <string name="nav_stopwatch">ストップウォッチ</string>
-    <string name="nav_settings">設定</string>
 
     <!-- ホーム画面 -->
     <string name="home_next_trigger_label">次の鳴動</string>
@@ -73,9 +73,7 @@
     <string name="alarms_add_alarm">アラームを追加</string>
     <string name="alarms_switch_description">%1$sのアラームの有効無効切り替え</string>
 
-    <!-- プレースホルダ画面 -->
-
-    <!-- 下部ナビ -->
+    <!-- タイマー画面とストップウォッチ画面の見出し -->
     <string name="tab_timer">タイマー</string>
     <string name="tab_stopwatch">ストップウォッチ</string>
 
@@ -86,8 +84,15 @@
     <string name="vibration_title">バイブレーション</string>
     <string name="delete_alarm">このアラームを削除</string>
     <string name="delete_alarm_confirm_message">このアラームを削除します。この操作は元に戻せません。</string>
+    <!-- タームの削除確認。画面の文言は「ターム」で揃えるため、通常アラームと分ける -->
+    <string name="delete_term">このタームを削除</string>
+    <string name="delete_term_confirm_message">このタームを削除します。この操作は元に戻せません。</string>
+    <!-- 編集画面の時刻の読み上げ名。数字だけでは何を指すか分からないため付ける -->
+    <string name="term_edit_start_time_description">開始時刻 %1$s</string>
+    <string name="term_edit_end_time_description">終了時刻 %1$s</string>
+    <string name="alarm_edit_time_description">アラームの時刻 %1$s</string>
 
-    <!-- 新ターム編集画面 -->
+    <!-- ターム編集画面 -->
     <string name="term_edit_interval_label">間隔</string>
     <string name="term_edit_challenge_label">ミッション</string>
     <string name="term_edit_wake_check_label">二度寝チェック</string>
@@ -103,6 +108,19 @@
     <string name="term_edit_interval_accelerate_note">全%1$d回。終了時刻には必ず鳴動します</string>
     <string name="term_edit_interval_constant_note">全%1$d回</string>
     <string name="term_edit_custom_interval_title">間隔を入力</string>
+    <!-- 有効・無効スイッチの読み上げ名。絵だけでは何のスイッチか分からないため付ける。画面には出さない -->
+    <string name="term_edit_enabled_label">このタームを使う</string>
+    <string name="alarm_edit_enabled_label">このアラームを使う</string>
+    <!-- 保存していない変更があるまま閉じようとしたときの確認 -->
+    <string name="term_edit_discard_title">保存せずに閉じますか？</string>
+    <string name="term_edit_discard_message">変更した内容は失われます。</string>
+    <string name="term_edit_discard_keep_editing">編集に戻る</string>
+    <!-- 編集画面: 保存できないときに保存ボタンの上へ出す理由 -->
+    <string name="term_edit_error_interval_not_positive">間隔は1分以上にしてください</string>
+    <string name="term_edit_error_interval_too_large">この間隔では1回しか鳴りません</string>
+    <string name="term_edit_error_same_start_end">開始と終了を別の時刻にしてください</string>
+    <!-- 間隔の「他」で範囲外の値を入れたときの案内 -->
+    <string name="term_edit_custom_interval_range">%1$d〜%2$d分で入力してください</string>
 
     <!-- ミッション選択ダイアログ -->
     <string name="challenge_timing_never">なし</string>
@@ -159,6 +177,10 @@
     <string name="mirror_text_prompt">左右反転した英数字を入力してください</string>
     <string name="sequence_recall_prompt_wait">光る順序を覚えてください</string>
     <string name="sequence_recall_prompt_input">光った順にタップしてください</string>
+    <!-- 光った順を再現: 点灯中のセルを読み上げで伝える状態の言葉。画面には出さない -->
+    <string name="sequence_recall_lit_state">点灯</string>
+    <!-- 解除チャレンジのテンキー: 1文字消すキー(⌫)の読み上げ -->
+    <string name="game_keypad_backspace">1文字消す</string>
     <string name="memory_pairs_prompt">ペアをそろえてください</string>
     <string name="memory_pairs_progress">%1$d / %2$d ペア</string>
     <string name="shake_device_prompt">端末を振ってください</string>
@@ -192,8 +214,6 @@
     <string name="timer_key_0">0</string>
     <string name="timer_key_backspace">⌫</string>
     <string name="timer_backspace">削除</string>
-    <string name="timer_cancel">取り消し</string>
-    <!-- タイマー画面: 一覧が空のときの案内 -->
     <!-- タイマー画面: 各カードの操作 -->
     <string name="timer_pause">一時停止</string>
     <string name="timer_resume">再開</string>
@@ -201,16 +221,14 @@
     <string name="timer_extend_one_minute">＋1分</string>
     <string name="timer_extend_one_minute_button">＋1:00</string>
     <string name="timer_delete">削除</string>
-    <!-- タイマー画面: 完了(鳴動中)のタイマーを止めるボタン。停止するとそのタイマー自体を削除する -->
+    <!-- タイマー画面: 完了(鳴動中)のタイマーを止めるボタン。停止すると設定した長さへ戻り、一覧に残る -->
     <string name="timer_stop">停止</string>
     <!-- タイマー画面: 右下のFAB(新規追加)。押すと時分秒を入力する別画面を開く。同じ文言を追加画面のタイトルにも使う -->
     <string name="timer_add">タイマーを追加</string>
-    <!-- タイマー画面: カード左上のラベル。%1$sには開始時に指定した時間("5:00"等)が入る -->
     <!-- タイマー画面: 元の時間の日本語表記用単位 -->
     <string name="timer_duration_hours">%1$d時間</string>
     <string name="timer_duration_minutes">%1$d分</string>
     <string name="timer_duration_seconds">%1$d秒</string>
-    <!-- タイマー画面: 名前のないタイマーのカード見出し（例: タイマー（7秒）） -->
 
     <!-- タイマーのフォアグラウンド通知 -->
     <string name="timer_notification_channel_name">タイマー</string>
@@ -220,36 +238,27 @@
     <string name="timer_notification_finished">タイムアップ</string>
     <string name="timer_notification_paused">一時停止中</string>
     <string name="timer_notification_running">動作中</string>
-    <!-- タイムアップ時にステータスバーのチップへ出す短い文字（setShortCriticalText用） -->
-    <!-- 一覧画面: 次のアラームまでの残り時間(有効なアラームのみ表示) -->
 
     <!-- ストップウォッチタブ -->
     <string name="stopwatch_start">開始</string>
     <string name="stopwatch_pause">停止</string>
     <string name="stopwatch_reset">リセット</string>
     <string name="stopwatch_lap">ラップ</string>
-    <!-- ラップ一覧の行: ラップ番号とその時点の合計 -->
-    <!-- ラップ一覧(横並びカード)の左右送りボタン -->
     <!-- 動作中(RUNNING)の間だけ表示するフォアグラウンド通知 -->
     <string name="stopwatch_notification_channel_name">ストップウォッチ計測中</string>
     <string name="stopwatch_notification_title">ストップウォッチ</string>
     <string name="stopwatch_notification_text">計測中 %1$s</string>
-    <!-- 時計タブ -->
 
-    <!-- 設定画面。各タブの「その他のメニュー」から開く(docs/OFFICIAL_SETTINGS.md) -->
+    <!-- 設定画面。画面上部の帯の「その他のメニュー」から開く -->
     <string name="menu_settings">設定</string>
     <string name="settings_title">設定</string>
     <string name="settings_section_alarm">アラーム</string>
 
     <!-- アラーム -->
-    <!-- スワイプでの解除は未実装のため、選択肢に添える注記(SettingsScreen.ktのDISMISS_METHODダイアログ専用) -->
     <string name="settings_fade_in_title">徐々に音量を上げる</string>
     <string name="settings_seconds_format">%1$s秒</string>
     <string name="settings_fade_in_off">なし</string>
 
-    <!-- 時計 -->
-
-    <!-- タイマー -->
     <!-- メニュー: プライバシー ポリシーとライセンス -->
     <string name="menu_privacy">プライバシー</string>
     <string name="menu_about">ライセンス情報</string>
@@ -270,7 +279,7 @@
     <string name="records_list_title">1日ごと</string>
     <string name="records_empty">記録がありません</string>
 
-    <!-- 新設定画面 (design/Settings.dc.html) -->
+    <!-- 設定画面の各項目 (design/Settings.dc.html) -->
     <string name="settings_section_appearance">見た目</string>
     <string name="settings_sound_item_title">音</string>
     <string name="settings_silence_after_item_title">消音までの時間</string>
@@ -298,6 +307,8 @@
     <string name="game_note_color_word">文字の色を回答</string>
     <string name="game_note_shake_device">軽い</string>
     <string name="game_note_walk">30歩</string>
+    <!-- 最後の1つを外そうとしたときに出す案内。何も起きないと外せない理由が分からないため -->
+    <string name="game_list_last_one_toast">ミッションが1つも出せなくなるため、外せません</string>
     <!-- ウィジェットの概要説明。ホーム画面のウィジェット一覧で機能と表示内容をユーザーに示すために必要 -->
     <string name="widget_description">時刻と次の鳴動を出す時計</string>
 
@@ -326,12 +337,12 @@
     <!-- ウィジェット一覧の見本に出す文字。実際の値ではなく、見た目を伝えるための例 -->
     <string name="widget_preview_date">9月16日(水)</string>
     <string name="widget_preview_time">7:30</string>
-    <string name="widget_preview_next_time">7:35</string>
+    <string name="widget_preview_next_time">7:35(水)</string>
 
     <!--
-        ウィジェットのTextClock（widget_time_clock_*.xml）で用いる時刻書式（24時間・先頭ゼロなし）。
-        Kotlin側のTIME_FORMAT（java.timeの書式）と同じ表示になる必要があるが、
-        書式の方言が異なる（java.timeとandroid.text.format.DateFormat）ためKotlin側と統合はできない。
+        ウィジェットの時刻の書式（24時間・先頭ゼロなし）。時刻を描くTextClock（values/widget_styles.xml）と、
+        次の鳴動の時刻を作るKotlin側（java.timeのDateTimeFormatter）の両方がこの1か所を読む。
+        TextClockはandroid.text.format.DateFormatとして解釈するため、変えるときは両方で同じ意味になる文字（H、mmなど）だけを使う。
     -->
     <string name="widget_time_clock_format">H:mm</string>
 

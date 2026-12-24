@@ -1,7 +1,9 @@
 package com.marutyan.termalarm.domain
 
+import com.marutyan.termalarm.stopwatch.formatStopwatchLap
+import com.marutyan.termalarm.stopwatch.formatStopwatchMain
+import com.marutyan.termalarm.stopwatch.formatStopwatchNotificationTime
 import org.junit.Assert.assertEquals
-import com.marutyan.termalarm.stopwatch.formatElapsed
 import org.junit.Test
 
 class StopwatchCalculatorTest {
@@ -99,20 +101,78 @@ class StopwatchCalculatorTest {
         assertEquals(paused, rebased)
     }
 
-    // --- 表示する書式 ---
-    // 純正に合わせて1時間未満でも分を2桁にした。桁が減ると数字の位置が動いて読みにくいため
-
     @Test
-    fun `1時間未満は分を2桁で出す`() {
-        assertEquals("00:00.00", formatElapsed(0L, includeCentiseconds = true))
-        assertEquals("00:07.35", formatElapsed(7_350L, includeCentiseconds = true))
-        assertEquals("09:59.99", formatElapsed(599_990L, includeCentiseconds = true))
-        assertEquals("59:59", formatElapsed(3_599_000L, includeCentiseconds = false))
+    fun `再起動の後に経過が基準を追い越したら受け口の張り直しで壁時計の差分を数える`() {
+        // 起動から1分で開始し、再起動後の起動から2分の時点。壁時計では開始から10分経っている。
+        // elapsedRealtime(2分)が基準(1分)より大きいので、計算の中ではelapsedRealtimeの差分(1分)になる
+        val wallStart = 1_700_000_000_000L
+        val running = startStopwatch(nowElapsedRealtime = 60_000L, nowWallClockMillis = wallStart)
+        assertEquals(60_000L, elapsedMillis(running, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart + 600_000L))
+        // 起動完了の受け口が張り直すと、壁時計で経った10分になる
+        val rebased = rebaseStopwatchAfterReboot(running, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart + 600_000L)
+        assertEquals(600_000L, rebased.accumulatedMillis)
+        assertEquals(600_000L, elapsedMillis(rebased, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart + 600_000L))
     }
 
     @Test
-    fun `1時間以上は時を足して出す`() {
-        assertEquals("1:00:00.00", formatElapsed(3_600_000L, includeCentiseconds = true))
-        assertEquals("12:34:56", formatElapsed(45_296_000L, includeCentiseconds = false))
+    fun `時計を稼働時間より大きく進めても経過時間は飛ばない`() {
+        // 起動から2分で開始し、1分後に時計を3分進めた。進めた量(3分)は稼働時間(2分)より大きい
+        val wallStart = 1_700_000_000_000L
+        val running = startStopwatch(nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart)
+        assertEquals(60_000L, elapsedMillis(running, nowElapsedRealtime = 180_000L, nowWallClockMillis = wallStart + 60_000L + 180_000L))
+    }
+
+    // --- 通知を出し直す間隔 ---
+    // 通知は秒を切り捨てて出すので、1000の倍数を越えた瞬間に数字が変わる
+
+    @Test
+    fun `次に秒が変わるまでの時間は秒の端数の残り`() {
+        assertEquals(1000L, millisUntilNextStopwatchSecond(0L))
+        assertEquals(700L, millisUntilNextStopwatchSecond(4_300L))
+        assertEquals(1L, millisUntilNextStopwatchSecond(4_999L))
+        assertEquals(1000L, millisUntilNextStopwatchSecond(5_000L))
+    }
+
+    // --- 表示する書式 ---
+    // 通知と画面で書式が違う（今の仕様）。整理しても表示が変わらないことをここで固定する
+
+    @Test
+    fun `通知は秒までで1時間未満は分を2桁で出す`() {
+        assertEquals("00:00", formatStopwatchNotificationTime(0L))
+        assertEquals("00:07", formatStopwatchNotificationTime(7_350L))
+        assertEquals("09:59", formatStopwatchNotificationTime(599_990L))
+        assertEquals("59:59", formatStopwatchNotificationTime(3_599_000L))
+    }
+
+    @Test
+    fun `通知は1時間以上なら時を足して出す`() {
+        assertEquals("1:00:00", formatStopwatchNotificationTime(3_600_000L))
+        assertEquals("12:34:56", formatStopwatchNotificationTime(45_296_000L))
+    }
+
+    @Test
+    fun `画面の大きな数字は1時間未満なら分を1桁から出し1_100秒を分ける`() {
+        assertEquals("0:00" to ".00", formatStopwatchMain(0L))
+        assertEquals("0:07" to ".35", formatStopwatchMain(7_350L))
+        assertEquals("9:59" to ".99", formatStopwatchMain(599_999L))
+        assertEquals("59:59" to ".99", formatStopwatchMain(3_599_990L))
+    }
+
+    @Test
+    fun `画面の大きな数字は1時間以上なら時を足す`() {
+        assertEquals("1:00:00" to ".00", formatStopwatchMain(3_600_000L))
+        assertEquals("12:34:56" to ".78", formatStopwatchMain(45_296_789L))
+    }
+
+    @Test
+    fun `ラップの時間は大きな数字と同じ文字をつなげる`() {
+        assertEquals("0:09.42", formatStopwatchLap(9_420L))
+        assertEquals("1:23:45.67", formatStopwatchLap(5_025_670L))
+    }
+
+    @Test
+    fun `負の値は0として出す`() {
+        assertEquals("00:00", formatStopwatchNotificationTime(-1L))
+        assertEquals("0:00" to ".00", formatStopwatchMain(-1L))
     }
 }

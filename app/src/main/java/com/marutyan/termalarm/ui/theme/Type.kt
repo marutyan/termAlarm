@@ -77,7 +77,7 @@ val BodyStyle = TextStyle(
 /**
  * 画面に出す文字の下限。
  *
- * これより小さい文字は読めない人が出る（docs/SPEC.md「読みやすさ」）。
+ * これより小さい文字は読めない人が出る（docs/SPEC.md「読みやすさと操作しやすさの基準」）。
  * 値を1か所へ置き、下限を動かすときに取りこぼしが出ないようにする。
  */
 val TEXT_MIN_SIZE = 13.sp
@@ -86,7 +86,7 @@ val TEXT_MIN_SIZE = 13.sp
  * 補助文字用の基本スタイル。
  *
  * 画面の文字は13spを下限にする。11spはAppleのHIGが定める読みやすさの最低線だが、
- * 実機で見ると小さすぎた（docs/SPEC.md「読みやすさ」）。
+ * 実機で見ると小さすぎた（docs/SPEC.md「読みやすさと操作しやすさの基準」）。
  */
 val CaptionStyle = TextStyle(
     fontFamily = FontFamily.Default,
@@ -95,23 +95,9 @@ val CaptionStyle = TextStyle(
     lineHeight = 18.sp,
 )
 
-// --- Typography 拡張プロパティ ---
-
-/** Typographyから時刻用の基本スタイルを取得する拡張プロパティ。 */
-val Typography.time: TextStyle get() = TimeStyle
-
-/** Typographyから見出し用の基本スタイルを取得する拡張プロパティ。 */
-val Typography.headline: TextStyle get() = HeadlineStyle
-
-/** Typographyから本文用の基本スタイルを取得する拡張プロパティ。 */
-val Typography.body: TextStyle get() = BodyStyle
-
-/** Typographyから補助文字用の基本スタイルを取得する拡張プロパティ。 */
-val Typography.caption: TextStyle get() = CaptionStyle
-
 /**
  * TermAlarm全体で使うTypography。
- * 時刻用には可変フォント(太さ200、等幅数字)を用い、文章には端末標準フォントを適用する。最小文字サイズは11spを保つ。
+ * 時刻用には可変フォント(太さ200、等幅数字)を用い、文章には端末標準フォントを適用する。最小文字サイズはTEXT_MIN_SIZE(13sp)を保つ。
  */
 val AppTypography = Typography(
     displayLarge = TimeStyle.copy(fontSize = 57.sp, lineHeight = 64.sp),
@@ -129,60 +115,4 @@ val AppTypography = Typography(
     labelLarge = CaptionStyle.copy(fontSize = 14.sp, lineHeight = 20.sp),
     labelMedium = CaptionStyle.copy(fontSize = 13.5.sp, lineHeight = 18.sp),
     labelSmall = CaptionStyle.copy(fontSize = TEXT_MIN_SIZE, lineHeight = 18.sp),
-)
-
-// --- 画面互換用 TextStyle 拡張関数 ---
-
-/**
- * 等幅数字(tabular figures)を有効にする拡張関数。
- * 桁の切り替わりによる文字幅の変動と画面のちらつきを防ぐために用いる。
- */
-fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
-
-/**
- * 画面の主役となる特大の時刻表示スタイルを適用する拡張関数。
- * 太さ200の可変フォントIBM Plex Monoと等幅数字を反映するために用いる。
- */
-fun TextStyle.heroClock(): TextStyle = copy(
-    fontFamily = IbmPlexMono,
-    fontWeight = FontWeight.W200,
-    fontSize = 87.sp,
-    lineHeight = 96.sp,
-    fontFeatureSettings = "tnum",
-)
-
-/**
- * 円環などの図形内に収める時刻表示スタイルを適用する拡張関数。
- * 太さ200の可変フォントIBM Plex Monoと等幅数字を反映するために用いる。
- */
-fun TextStyle.subHeroClock(): TextStyle = copy(
-    fontFamily = IbmPlexMono,
-    fontWeight = FontWeight.W200,
-    fontSize = 79.sp,
-    lineHeight = 88.sp,
-    fontFeatureSettings = "tnum",
-)
-
-/**
- * アラーム一覧やタームカードに表示する時刻スタイルを適用する拡張関数。
- * 太さ200の可変フォントIBM Plex Monoと等幅数字を反映するために用いる。
- */
-fun TextStyle.alarmCardClock(): TextStyle = copy(
-    fontFamily = IbmPlexMono,
-    fontWeight = FontWeight.W200,
-    fontSize = 44.sp,
-    lineHeight = 52.sp,
-    fontFeatureSettings = "tnum",
-)
-
-/**
- * キーパッドでの時間入力中に数値を表示するスタイルを適用する拡張関数。
- * 1行に収まるサイズに調整しつつ太さ200のIBM Plex Monoと等幅数字を反映するために用いる。
- */
-fun TextStyle.keypadInput(): TextStyle = copy(
-    fontFamily = IbmPlexMono,
-    fontWeight = FontWeight.W200,
-    fontSize = 72.sp,
-    lineHeight = 80.sp,
-    fontFeatureSettings = "tnum",
 )

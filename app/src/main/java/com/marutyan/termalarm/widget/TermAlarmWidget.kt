@@ -2,10 +2,14 @@ package com.marutyan.termalarm.widget
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import android.util.TypedValue
 import android.widget.RemoteViews
 import androidx.annotation.LayoutRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
@@ -32,7 +36,6 @@ import androidx.glance.background
 import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
-import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
@@ -48,16 +51,21 @@ import androidx.glance.unit.ColorProvider
 import com.marutyan.termalarm.MainActivity
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.data.Repositories
-import com.marutyan.termalarm.domain.nextTrigger
-import java.time.LocalDateTime
+import com.marutyan.termalarm.domain.AlarmSchedule
+import com.marutyan.termalarm.domain.nextRing
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 
-// ウィジェットに出す内容。次の鳴動の有無で表示が変わるため、画面側で組み立てずここへまとめる。
-// 時刻はTextClockがシステム時計から直接描画するため、ここには保持しない。
-private data class WidgetContent(
+/**
+ * ウィジェットに出す内容。次の鳴動の有無で表示が変わるため、画面側で組み立てずここへまとめる。
+ * 時刻はTextClockがシステム時計から直接描画するため、ここには保持しない。
+ */
+internal data class WidgetContent(
     val date: String,
     val nextTime: String?,
 )
@@ -66,14 +74,9 @@ private data class WidgetContent(
 // 端末の地域設定が日本語以外でも「Wed」等の英字表記になって横幅が約1割広がり文字切れするのを防ぐため、明示的に日本語Localeを指定する。
 private val DATE_FORMAT = DateTimeFormatter.ofPattern("M月d日(E)", Locale.JAPANESE)
 
-// 曜日の書式。月日のDATE_FORMATと同じ言い回し（E）で曜日を取り出し、次の鳴動の先頭に添えるために用いる。
+// 曜日の書式。月日のDATE_FORMATと同じ言い回し（E）で曜日を取り出し、次の鳴動の後ろに添えるために用いる。
 // 端末言語によらず日本語の曜日表記で統一するため、明示的に日本語Localeを指定する。
 private val DAY_OF_WEEK_FORMAT = DateTimeFormatter.ofPattern("E", Locale.JAPANESE)
-
-// 時刻の書式。次の鳴動の表示に使う。鳴動は分単位で設定されるため秒は出さない。
-// なお、strings.xml の widget_time_clock_format にも同じ "H:mm" があるため、
-// 時刻書式を変更する場合はKotlin側とstrings.xmlの両方を修正すること。
-private val TIME_FORMAT = DateTimeFormatter.ofPattern("H:mm")
 
 /**
  * ホーム画面へ置く時計ウィジェット。
@@ -88,9 +91,21 @@ class TermAlarmWidget : GlanceAppWidget() {
     // 配色と背景の選択をウィジェットごとに保存するため、Preferencesを状態として持つ
     override val stateDefinition: GlanceStateDefinition<Preferences> = PreferencesGlanceStateDefinition
 
+    // provideGlanceはセッションの開始時に1回しか呼ばれないため、月日と次の鳴動はprovideContentの中で求める。
+    // タームはFlowで読み続け、時刻に依存する値は描き直しの合図（WidgetRefreshSignal）が来るたびに今の時刻で計算し直す
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val content = loadContent(context)
+        val schedulesFlow = Repositories.alarm(context).observeAll()
+            .catch { e -> Log.w(WIDGET_LOG_TAG, "タームの読み込みに失敗したため、直前の内容で表示を続ける", e) }
+        // 最初の描画で次の鳴動が一瞬消えないよう、構成を始める前に一度読んでおく
+        val initialSchedules = schedulesFlow.firstOrNull() ?: emptyList()
+        // 次の鳴動の時刻は、TextClockと同じ書式の文字列リソースから作り、表記を揃える
+        val timePattern = context.getString(R.string.widget_time_clock_format)
         provideContent {
+            val schedules by schedulesFlow.collectAsState(initial = initialSchedules)
+            val refreshCount by WidgetRefreshSignal.count.collectAsState()
+            val content = remember(schedules, refreshCount) {
+                buildWidgetContent(schedules, ZonedDateTime.now(), timePattern)
+            }
             // GlanceThemeの既定が端末のダイナミックカラーなので、色を渡さずそのまま使う
             GlanceTheme {
                 val prefs = currentState<Preferences>()
@@ -103,39 +118,47 @@ class TermAlarmWidget : GlanceAppWidget() {
             }
         }
     }
-
-    // 次に鳴るタームを選び、画面へ出す形へ整える。時刻の計算は共通のnextWidgetAlarmTriggerへ任せる
-    private suspend fun loadContent(context: Context): WidgetContent {
-        val now = ZonedDateTime.now()
-        val next = nextWidgetAlarmTrigger(context, now)
-        val nextTime = next?.let {
-            "${it.format(TIME_FORMAT)}(${it.format(DAY_OF_WEEK_FORMAT)})"
-        }
-        return WidgetContent(
-            date = LocalDateTime.now().format(DATE_FORMAT),
-            nextTime = nextTime,
-        )
-    }
 }
 
 /**
- * 有効なアラーム設定の中から、指定日時以降で最も早く鳴る予定日時を求める関数。
- * ウィジェットの表示内容決定（loadContent）と次回の更新予約（WidgetUpdateScheduler）で
- * まったく同じ鳴動判定を共有し、表示と予約の不整合を防ぐ役割を持つ。
+ * タームの一覧と今の日時から、ウィジェットに出す月日と次の鳴動の文字列を作る関数。
+ * 描画のたびに今の日時で計算し直せるよう、Composableの外の純粋な関数にしている。
+ *
+ * @param timePattern 次の鳴動の時刻の書式。TextClockと同じ文字列リソースを渡す。
  */
-internal suspend fun nextWidgetAlarmTrigger(context: Context, now: ZonedDateTime): ZonedDateTime? {
-    val schedules = runCatching { Repositories.alarm(context).observeAll().first() }
-        .getOrDefault(emptyList())
-    return schedules
-        .filter { it.enabled }
-        .mapNotNull { nextTrigger(it, now) }
-        .minOrNull()
+internal fun buildWidgetContent(
+    schedules: List<AlarmSchedule>,
+    now: ZonedDateTime,
+    timePattern: String,
+): WidgetContent {
+    val next = nextRing(schedules, now)?.triggerAt
+    val timeFormat = DateTimeFormatter.ofPattern(timePattern)
+    return WidgetContent(
+        date = now.format(DATE_FORMAT),
+        nextTime = next?.let { "${it.format(timeFormat)}(${it.format(DAY_OF_WEEK_FORMAT)})" },
+    )
+}
+
+/**
+ * データベースからタームを読み、次に鳴る日時を求める関数。次回の描き直しの予約に用いる。
+ * 読み込みに失敗した場合はログを残してnullを返し、予約を次の 0:00 だけにする。
+ */
+internal suspend fun loadNextWidgetAlarmTrigger(context: Context, now: ZonedDateTime): ZonedDateTime? {
+    val schedules = try {
+        Repositories.alarm(context).observeAll().first()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(WIDGET_LOG_TAG, "タームの読み込みに失敗したため、次の鳴動を予約に含めない", e)
+        return null
+    }
+    return nextRing(schedules, now)?.triggerAt
 }
 
 /**
  * 月日や次の鳴動時刻に適用する文字の太さを決める関数。
  * 選ばれた太さが標準のときだけ見やすさのためにMEDIUMへ上げ、MEDIUMとBOLDはそのまま使う。
- * 設定画面の見本は固定寸法（40sp）で描画しており本体のような動的サイズ計算は行わないが、太さの変換ルールを共通化するためにここ1か所へまとめている。
+ * ウィジェット本体と設定画面の見本で同じ変換を使うため、ここ1か所へまとめている。
  */
 fun secondaryFontWeight(weight: WidgetFontWeight): WidgetFontWeight {
     return when (weight) {
@@ -144,78 +167,6 @@ fun secondaryFontWeight(weight: WidgetFontWeight): WidgetFontWeight {
         WidgetFontWeight.BOLD -> WidgetFontWeight.BOLD
     }
 }
-
-/**
- * 添える文字（月日・次の鳴動）の大きさを求める関数。
- * 設定画面の見本は固定寸法（40sp）で描画しており本体のような動的サイズ計算は行わないが、
- * 時刻に対する割合（0.32倍）と下限・上限（11〜30）の共通ルールを共有するために必要となる。
- */
-fun secondaryFontSizeSp(timeFontSizeSp: Float): Float =
-    (timeFontSizeSp * SECONDARY_FONT_RATIO).coerceIn(MIN_SECONDARY_FONT_SIZE_DP, MAX_SECONDARY_FONT_SIZE_DP)
-
-/**
- * 時計アイコンの大きさを求める関数。
- * 設定画面の見本は固定寸法で描画しており本体のような動的サイズ計算は行わないが、
- * 添える文字に対して0.90倍とするアイコン寸法のルールを共有するために必要となる。
- */
-fun nextRingIconSizeDp(secondaryFontSizeSp: Float): Float = secondaryFontSizeSp * ICON_TO_SECONDARY_RATIO
-
-/**
- * 時計アイコンの大きさ比率。
- * 添える文字の大きさに対して0.90倍とし、文字とバランスよくひと回り小さく並べるために用いる。
- * ウィジェット本体および設定画面の見本でアイコンの寸法を決定する役割を持つ。
- */
-private const val ICON_TO_SECONDARY_RATIO = 0.90f
-
-/**
- * 縦並びにおける行と行の固定間隔(dp)。
- * 行間隔を文字サイズに比例させると、文字を大きくした際に間隔まで過大に広がり領域の高さを圧迫してしまうため、
- * 視覚的な区切りを一定に保ちつつ時刻を最大限大きく描くために10dpの固定値とする。
- * 縦並びおよび横並び右列の各行の配置位置決めと高さ計算において間隔の基準となる役割を持つ。
- */
-private const val VERTICAL_LINE_SPACING_DP = 14f
-
-// 月日と次の鳴動の大きさ。時刻に対するこの割合にする。
-// 添える文字を小さくすると、その行が占める高さも下がって時刻と近づき、
-// 空いたぶんだけ時刻を大きく解けるようになる
-private const val SECONDARY_FONT_RATIO = 0.26f
-
-// 添える文字（月日・次の鳴動）の大きさの下限と上限(dp)。
-// 縦並びの解き直しと添える文字の大きさ算出で同じ範囲を共有する
-private const val MIN_SECONDARY_FONT_SIZE_DP = 11f
-private const val MAX_SECONDARY_FONT_SIZE_DP = 24f
-
-// 時刻の文字の大きさの下限(dp)。
-private const val MIN_TIME_FONT_SIZE_DP = 12f
-
-/**
- * 端末差を考慮して文字の横幅比に掛ける安全係数。
- * 実機で測った値は文字の送り幅そのものであるため大きな安全代は不要だが、
- * 端末やOSバージョンによるフォント描画の微妙な個体差を考慮して比に1.02を掛け、
- * 文字切れを確実に防ぐ役割を持つ。
- */
-private const val FONT_WIDTH_SAFETY_FACTOR = 1.02f
-
-/**
- * 時刻が横方向に使ってよい幅の割合。
- * 幅いっぱいまで使うと左右に余白が無く、時刻だけが大きすぎて見えるため、
- * 少し内側に収めて左右の余白を残す役割を持つ。
- */
-private const val TIME_WIDTH_USAGE = 0.85f
-
-/**
- * 次の鳴動表示における時計アイコンと時刻テキストの間の空き比率。
- * 添える文字の大きさに対して0.50倍の空きを確保し、文字サイズに連動して適切な間隔を保つために必要となる。
- * 純正端末のロック画面の実測値（文字サイズ約15.6dp、時計アイコン幅15.73dp、空き8.54dpで約0.55倍）に基づき、
- * 本ウィジェットではアイコンを文字の0.90倍と少し小さくしているバランスに合わせて0.5倍とする。
- * 次の鳴動行に必要な横幅の見積もり判定および実際のレイアウト描画時の間隔算出に用いる役割を持つ。
- */
-private const val NEXT_RING_ICON_SPACING_RATIO = 0.5f
-
-// 横並びのときに左の時刻と右の列（月日・次の鳴動）の間にあける空白(dp)。
-// 左右がくっついて読みにくくなるのを防ぎ、右の列で使える幅の計算と行間の余白描画で同じ間隔を共有する役割を持つ。
-private const val HORIZONTAL_SPACING_DP = 10f
-private val HORIZONTAL_SPACING = HORIZONTAL_SPACING_DP.dp
 
 // 文字の影をずらす量(dp)と濃さ。純正の時計アプリがごく薄い影を落としているのに合わせる。
 // 設定画面の見本も同じ影にするため、外へ公開している
@@ -226,6 +177,13 @@ private val SHADOW_OFFSET = WIDGET_SHADOW_OFFSET_DP.dp
 
 // 影の色。本体の文字と同じ形を黒で敷くために使う
 private val SHADOW_COLOR = ColorProvider(Color.Black.copy(alpha = WIDGET_SHADOW_ALPHA))
+
+// 端末の文字サイズ設定（fontScale）として受け付ける範囲。システムが0以下や極端な値を返した場合に備えて丸める
+private const val MIN_FONT_SCALE = 0.5f
+private const val MAX_FONT_SCALE = 2.0f
+
+// ウィジェットの角の丸み
+private val WIDGET_CORNER_RADIUS = 22.dp
 
 /**
  * ウィジェット1枚ぶんの描画に必要な、大きさと色をまとめた型。
@@ -250,7 +208,7 @@ private data class WidgetLayerStyle(
  * enumが追加された場合にコンパイルエラーで気付けるよう、whenではelseを使用せず全パターンを網羅する。
  */
 @LayoutRes
-private fun timeClockLayoutId(
+internal fun timeClockLayoutId(
     fontStyle: WidgetFontStyle,
     fontWeight: WidgetFontWeight,
 ): Int = when (fontStyle) {
@@ -293,61 +251,8 @@ private fun createTimeClockRemoteViews(
 }
 
 /**
- * ウィジェットで表示する各行の識別子。
- */
-private enum class RowId { DATE, TIME, NEXT_RING }
-
-/**
- * 実体基準の配置計算に用いる1行分の寸法情報（すべてdp）。
- */
-private data class RowLayoutInfo(
-    val id: RowId,
-    val bodyHeight: Float,
-    val topPadding: Float,
-    val bottomPadding: Float,
-)
-
-/**
- * 縦並び配置において、利用可能な高さから時刻文字の大きさの上限(dp)を算出する関数。
- * 実機で実測した書体ごとの行高比率および文字実体の高さ比率に基づき、
- * 月日・時刻・次の鳴動の3行が利用可能な高さに収まる時刻の最大サイズ(dp)を求める。
- * 「次の鳴動の有無で時刻の大きさが変わらない」仕様を守るため、実際の表示行数にかかわらず常に3行分を前提として解く。
- * 添える文字のサイズが上限(30dp)や下限(11dp)に達した場合は、その限界値で固定して時刻サイズを解き直す。
- */
-private fun calculateVerticalTimeHeightLimit(
-    availableHeight: Float,
-    fontStyle: WidgetFontStyle,
-): Float {
-    val availableForContent = availableHeight - 2f * VERTICAL_LINE_SPACING_DP
-    val nextRingRowBodyHeightRatio = maxOf(fontStyle.nextRingBodyHeightRatio, ICON_TO_SECONDARY_RATIO)
-    val secondaryHeightCoeff = fontStyle.dateTopPaddingRatio + fontStyle.dateBodyHeightRatio +
-        fontStyle.lineHeightRatio - fontStyle.nextRingTopPaddingRatio
-    val timeHeightCoeff = fontStyle.timeBodyHeightRatio
-
-    // (a) まず上限・下限を考慮せず、月日と次の鳴動が時刻の0.32倍になる前提で解く
-    val unconstrainedRatio = timeHeightCoeff + secondaryHeightCoeff * SECONDARY_FONT_RATIO
-    val t0 = availableForContent / unconstrainedRatio
-
-    // (b) t0から求めた月日の大きさs0が上限・下限に当たるか確認する
-    val s0 = t0 * SECONDARY_FONT_RATIO
-    return when {
-        // (c) 上限を超える場合は、月日と次の鳴動を上限値で固定して時刻を解き直す
-        s0 > MAX_SECONDARY_FONT_SIZE_DP -> {
-            (availableForContent - MAX_SECONDARY_FONT_SIZE_DP * secondaryHeightCoeff) / timeHeightCoeff
-        }
-        // (d) 下限を下回る場合は、月日と次の鳴動を下限値で固定して時刻を解き直す
-        s0 < MIN_SECONDARY_FONT_SIZE_DP -> {
-            (availableForContent - MIN_SECONDARY_FONT_SIZE_DP * secondaryHeightCoeff) / timeHeightCoeff
-        }
-        // 上限にも下限にも当たらなければt0をそのまま使う
-        else -> t0
-    }
-}
-
-/**
  * ウィジェットの中身を描画するComposable。
- * 押すとアプリ本体が開く。置かれた領域の幅と高さに応じて横並び・縦並びを切り替え、
- * 余白と文字の大きさを滑らかに調整する。
+ * 押すとアプリ本体が開く。配置の計算はcomputeWidgetLayoutへ任せ、ここでは色と影を決めて2枚の層を重ねる。
  */
 @Composable
 private fun WidgetBody(
@@ -356,121 +261,40 @@ private fun WidgetBody(
     fontStyle: WidgetFontStyle,
     fontWeight: WidgetFontWeight,
 ) {
-    // アプリ起動用Intentの生成に用いるContextを取得する
+    // アプリ起動用Intentの生成と、文字サイズ設定の取得に用いるContext
     val context = LocalContext.current
 
     // 端末の文字サイズ設定（fontScale）の取得。
     // ウィジェットの描画領域は物理的なdpで決まっているため、文字サイズ設定をそのまま反映すると
-    // 利用者が文字を大きく設定している端末では計算よりも大きく描画されて確実に領域からはみ出してしまう。
+    // 利用者が文字を大きく設定している端末では計算よりも大きく描画されて領域からはみ出してしまう。
     // そのため、すべての寸法・配置計算をdp基準で行い、最後に文字サイズを (解いたdp / fontScale) でspへ変換する。
-    // これにより、端末のfontScaleが何倍であっても、実際に描画される文字の大きさ（sp × fontScale）が解いたdpと完全に一致し、
-    // どんな文字サイズ設定の端末でも確実に領域内に収めることができる。
-    // なお、システムから0以下や極端に大きな異常値が返った場合に備え、0.5〜2.0の安全な範囲へ丸めて使用する。
-    val rawFontScale = context.resources.configuration.fontScale
-    val fontScale = rawFontScale.coerceIn(0.5f, 2.0f)
+    // これにより、実際に描画される文字の大きさ（sp × fontScale）が解いたdpと一致し、どんな文字サイズ設定でも領域内に収まる。
+    val fontScale = context.resources.configuration.fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
 
-    // ウィジェットが配置された領域の寸法を取得し、外枠余白と有効な描画領域を計算する
     val size = LocalSize.current
-    val padding = minOf(4f, size.height.value * 0.035f).dp
-    val h = (size.height.value - padding.value * 2f - WIDGET_SHADOW_OFFSET_DP)
-    val w = (size.width.value - padding.value * 2f - WIDGET_SHADOW_OFFSET_DP)
-    // 幅が高さに比べて2倍以上の横長形状であれば横並びにする
-    val isHorizontal = (w / h) >= 2.0f
+    val layout = computeWidgetLayout(
+        widthDp = size.width.value,
+        heightDp = size.height.value,
+        fontStyle = fontStyle,
+        hasNextRing = content.nextTime != null,
+    )
 
-    val timeWidthRatio = fontStyle.timeWidthRatio * FONT_WIDTH_SAFETY_FACTOR
-    val dateWidthRatio = fontStyle.dateWidthRatio * FONT_WIDTH_SAFETY_FACTOR
-    val nextRingWidthRatio = fontStyle.nextRingWidthRatio * FONT_WIDTH_SAFETY_FACTOR
-
-    val secondaryAvailableWidth: Float
-    val timeFontSizeDp: Float
-
-    if (isHorizontal) {
-        // 横並びの場合：左に時刻、右に月日と次の鳴動を縦へ積む
-        val leftAvailableWidth = w * 0.58f
-        val rightAvailableWidth = w - leftAvailableWidth - HORIZONTAL_SPACING_DP
-        secondaryAvailableWidth = rightAvailableWidth
-
-        // 時刻の大きさ(dp)を解く。実体基準に基づき、左側の時刻行の全高比率はfontStyle.lineHeightRatioとなる
-        val heightLimit = h / fontStyle.lineHeightRatio
-        val leftWidthLimit = leftAvailableWidth * TIME_WIDTH_USAGE / timeWidthRatio
-        val rightWidthLimit = rightAvailableWidth / (dateWidthRatio * SECONDARY_FONT_RATIO)
-        val otherLimits = minOf(heightLimit, rightWidthLimit)
-        // 時刻は必ず表示するため、下限12dpでも幅に入らない場合は幅に収まる大きさまで下げる
-        timeFontSizeDp = minOf(otherLimits.coerceAtLeast(MIN_TIME_FONT_SIZE_DP), leftWidthLimit)
-    } else {
-        secondaryAvailableWidth = w
-        // 縦に並べる場合（既定）：上から月日、時刻、次の鳴動の順で並べる
-        // 実際に出すかどうかにかかわらず、常に3行ぶん（時刻＋月日＋次の鳴動）で必要な高さを計算する
-        val heightLimit = calculateVerticalTimeHeightLimit(h, fontStyle)
-        val widthLimit = w * TIME_WIDTH_USAGE / timeWidthRatio
-        // 時刻は必ず表示するため、下限12dpでも幅に入らない場合は幅に収まる大きさまで下げる
-        timeFontSizeDp = minOf(heightLimit.coerceAtLeast(MIN_TIME_FONT_SIZE_DP), widthLimit)
-    }
-
-    // 月日・次の鳴動の下限必要幅を算出し、下限の大きさでも幅に入らない行は出さない
-    val minDateWidth = MIN_SECONDARY_FONT_SIZE_DP * dateWidthRatio
-    val minNextRingWidth =
-        MIN_SECONDARY_FONT_SIZE_DP * (nextRingWidthRatio + ICON_TO_SECONDARY_RATIO + NEXT_RING_ICON_SPACING_RATIO)
-    val dateFitsWidth = secondaryAvailableWidth >= minDateWidth
-    val nextRingFitsWidth = secondaryAvailableWidth >= minNextRingWidth
-
-    val showDate: Boolean
-    val showNextRing: Boolean
-    if (isHorizontal) {
-        // 横並びでは、高さ40dp以上なら月日と次の鳴動の両方、未満なら次の鳴動のみを基本としつつ幅判定を適用する
-        showDate = (content.nextTime == null || h >= 40f) && dateFitsWidth
-        showNextRing = (content.nextTime != null) && nextRingFitsWidth
-    } else {
-        // 縦並びでは、高さ56dp以上で月日、84dp以上で次の鳴動を表示可能としつつ幅判定を適用する
-        showDate = (h >= 56f) && dateFitsWidth
-        showNextRing = (h >= 84f && content.nextTime != null) && nextRingFitsWidth
-    }
-
-    // 添える文字（月日・次の鳴動）の大きさをdpで決定する。表示する行の幅制限に収める
-    val baseSecondary =
-        (timeFontSizeDp * SECONDARY_FONT_RATIO).coerceIn(MIN_SECONDARY_FONT_SIZE_DP, MAX_SECONDARY_FONT_SIZE_DP)
-    val widthLimits = mutableListOf<Float>()
-    if (showDate) {
-        widthLimits.add(secondaryAvailableWidth / dateWidthRatio)
-    }
-    if (showNextRing && content.nextTime != null) {
-        widthLimits.add(
-            secondaryAvailableWidth /
-                (nextRingWidthRatio + ICON_TO_SECONDARY_RATIO + NEXT_RING_ICON_SPACING_RATIO),
-        )
-    }
-    val secondaryFontSizeDp = if (widthLimits.isEmpty()) {
-        baseSecondary
-    } else {
-        minOf(baseSecondary, widthLimits.minOrNull() ?: baseSecondary)
-    }
-
-    val iconSizeDp = nextRingIconSizeDp(secondaryFontSizeDp)
-    val iconSpacingDp = secondaryFontSizeDp * NEXT_RING_ICON_SPACING_RATIO
-
-    // 添える文字（月日・次の鳴動）はdpで解いた大きさをfontScaleで割り、Glanceへ渡すspへ変換する。
-    // 時刻はRemoteViews.setTextViewTextSizeでdpを直接指定するためfontScaleによる変換は行わない
-    val secondaryFontSize = (secondaryFontSizeDp / fontScale).sp
-    val iconSize = iconSizeDp.dp
-    val iconSpacing = iconSpacingDp.dp
-    val secondaryWeight = secondaryFontWeight(fontWeight)
-
-    // 第4版の共通契約に基づき、背景色・時刻の色・月日と次の鳴動の色を取得する
+    // 背景色・時刻の色・月日と次の鳴動の色を取得する
     val backgroundColor = widgetBackgroundProvider(widgetBackgroundStyle(prefs))
     val selectedTimeColor = widgetTimeColor(prefs)
-    val timeColor = widgetTimeColorProvider(selectedTimeColor)
-    val secondaryColor = widgetSecondaryColorProvider()
 
     val baseStyle = WidgetLayerStyle(
-        timeFontSizeDp = timeFontSizeDp,
-        secondaryFontSize = secondaryFontSize,
-        iconSize = iconSize,
-        iconSpacing = iconSpacing,
+        timeFontSizeDp = layout.timeFontSizeDp,
+        // 添える文字はGlanceのspで渡すため、dpで解いた大きさをfontScaleで割る。
+        // 時刻はRemoteViews.setTextViewTextSizeでdpを直接指定するため変換しない
+        secondaryFontSize = (layout.secondaryFontSizeDp / fontScale).sp,
+        iconSize = layout.iconSizeDp.dp,
+        iconSpacing = layout.iconSpacingDp.dp,
         fontStyle = fontStyle,
         timeWeight = fontWeight,
-        secondaryWeight = secondaryWeight,
-        timeColor = timeColor,
-        secondaryColor = secondaryColor,
+        secondaryWeight = secondaryFontWeight(fontWeight),
+        timeColor = widgetTimeColorProvider(selectedTimeColor),
+        secondaryColor = widgetSecondaryColorProvider(),
     )
     // 影の層は、本体と同じ中身を黒一色で描く。ただし時刻が黒のときは同じ色で重なり滲むため透明にする
     val shadowTimeColor = if (selectedTimeColor == WidgetTimeColor.BLACK) {
@@ -480,96 +304,12 @@ private fun WidgetBody(
     }
     val shadowStyle = baseStyle.copy(timeColor = shadowTimeColor, secondaryColor = SHADOW_COLOR)
 
-    // 実機計測した比率に基づいて各行の実体高と余白（すべてdp）を計算する
-    val dateBodyHeight = fontStyle.dateBodyHeightRatio * secondaryFontSizeDp
-    val dateTopPadding = fontStyle.dateTopPaddingRatio * secondaryFontSizeDp
-    val dateBottomPadding =
-        (fontStyle.lineHeightRatio - fontStyle.dateTopPaddingRatio - fontStyle.dateBodyHeightRatio) * secondaryFontSizeDp
-
-    val timeBodyHeight = fontStyle.timeBodyHeightRatio * timeFontSizeDp
-    val timeTopPadding = fontStyle.timeTopPaddingRatio * timeFontSizeDp
-    val timeBottomPadding =
-        (fontStyle.lineHeightRatio - fontStyle.timeTopPaddingRatio - fontStyle.timeBodyHeightRatio) * timeFontSizeDp
-
-    val nextRingRowBodyHeightRatio = maxOf(fontStyle.nextRingBodyHeightRatio, ICON_TO_SECONDARY_RATIO)
-    val nextRingBodyHeight = nextRingRowBodyHeightRatio * secondaryFontSizeDp
-    val nextRingTopPadding = fontStyle.nextRingTopPaddingRatio * secondaryFontSizeDp
-    val nextRingBottomPadding =
-        (fontStyle.lineHeightRatio - fontStyle.nextRingTopPaddingRatio - nextRingRowBodyHeightRatio) * secondaryFontSizeDp
-
-    var dateTop = 0.dp
-    var timeTop = 0.dp
-    var nextRingTop = 0.dp
-
-    if (isHorizontal) {
-        // 横並び配置：時刻（左列）は1行を実体基準で上下中央に配置
-        val timeRequiredHeight = timeTopPadding + timeBodyHeight + timeBottomPadding
-        timeTop = ((h - timeRequiredHeight) / 2f).coerceAtLeast(0f).dp
-
-        // 右列：実際に描画する行だけを積み、実体間隔10dpで上下中央に配置
-        val rightRows = mutableListOf<RowLayoutInfo>()
-        if (showDate) {
-            rightRows.add(RowLayoutInfo(RowId.DATE, dateBodyHeight, dateTopPadding, dateBottomPadding))
-        }
-        if (showNextRing && content.nextTime != null) {
-            rightRows.add(RowLayoutInfo(RowId.NEXT_RING, nextRingBodyHeight, nextRingTopPadding, nextRingBottomPadding))
-        }
-
-        if (rightRows.isNotEmpty()) {
-            val firstRRow = rightRows.first()
-            val lastRRow = rightRows.last()
-            val totalRBodiesHeight = rightRows.sumOf { it.bodyHeight.toDouble() }.toFloat() +
-                (rightRows.size - 1) * VERTICAL_LINE_SPACING_DP
-            val actualRRequiredHeight = firstRRow.topPadding + totalRBodiesHeight + lastRRow.bottomPadding
-            val rContentTopOffset = (h - actualRRequiredHeight) / 2f
-
-            var currentRBodyTop = rContentTopOffset + firstRRow.topPadding
-            for (row in rightRows) {
-                val top = (currentRBodyTop - row.topPadding).coerceAtLeast(0f).dp
-                when (row.id) {
-                    RowId.DATE -> dateTop = top
-                    RowId.NEXT_RING -> nextRingTop = top
-                    else -> {}
-                }
-                currentRBodyTop += row.bodyHeight + VERTICAL_LINE_SPACING_DP
-            }
-        }
-    } else {
-        // 縦並び配置：実際に描画する行だけを積み、実体間隔10dpで上下中央に配置
-        val verticalRows = mutableListOf<RowLayoutInfo>()
-        if (showDate) {
-            verticalRows.add(RowLayoutInfo(RowId.DATE, dateBodyHeight, dateTopPadding, dateBottomPadding))
-        }
-        verticalRows.add(RowLayoutInfo(RowId.TIME, timeBodyHeight, timeTopPadding, timeBottomPadding))
-        if (showNextRing && content.nextTime != null) {
-            verticalRows.add(RowLayoutInfo(RowId.NEXT_RING, nextRingBodyHeight, nextRingTopPadding, nextRingBottomPadding))
-        }
-
-        val firstVRow = verticalRows.first()
-        val lastVRow = verticalRows.last()
-        val totalVBodiesHeight = verticalRows.sumOf { it.bodyHeight.toDouble() }.toFloat() +
-            (verticalRows.size - 1) * VERTICAL_LINE_SPACING_DP
-        val actualVRequiredHeight = firstVRow.topPadding + totalVBodiesHeight + lastVRow.bottomPadding
-        val vContentTopOffset = (h - actualVRequiredHeight) / 2f
-
-        var currentVBodyTop = vContentTopOffset + firstVRow.topPadding
-        for (row in verticalRows) {
-            val top = (currentVBodyTop - row.topPadding).coerceAtLeast(0f).dp
-            when (row.id) {
-                RowId.DATE -> dateTop = top
-                RowId.TIME -> timeTop = top
-                RowId.NEXT_RING -> nextRingTop = top
-            }
-            currentVBodyTop += row.bodyHeight + VERTICAL_LINE_SPACING_DP
-        }
-    }
-
     // 背景色・角丸・余白・タップ時のアプリ起動アクションを設定した共通修飾子
     val rootModifier = GlanceModifier
         .fillMaxSize()
         .background(backgroundColor)
-        .cornerRadius(22.dp)
-        .padding(horizontal = padding, vertical = padding)
+        .cornerRadius(WIDGET_CORNER_RADIUS)
+        .padding(layout.paddingDp.dp)
         .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
 
     // 影は文字ごとではなく画面全体を2枚重ねて出す。
@@ -581,24 +321,14 @@ private fun WidgetBody(
         WidgetLayer(
             content = content,
             style = shadowStyle,
-            isHorizontal = isHorizontal,
-            showDate = showDate,
-            showNextRing = showNextRing,
-            dateTop = dateTop,
-            timeTop = timeTop,
-            nextRingTop = nextRingTop,
+            layout = layout,
             modifier = GlanceModifier.fillMaxSize()
                 .padding(start = SHADOW_OFFSET, top = SHADOW_OFFSET),
         )
         WidgetLayer(
             content = content,
             style = baseStyle,
-            isHorizontal = isHorizontal,
-            showDate = showDate,
-            showNextRing = showNextRing,
-            dateTop = dateTop,
-            timeTop = timeTop,
-            nextRingTop = nextRingTop,
+            layout = layout,
             modifier = GlanceModifier.fillMaxSize()
                 .padding(end = SHADOW_OFFSET, bottom = SHADOW_OFFSET),
         )
@@ -608,24 +338,20 @@ private fun WidgetBody(
 /**
  * 月日・時刻・次の鳴動を並べる1枚ぶんの層を描くComposable。
  * 影の層と本体の層でまったく同じ並びを使う必要があるため、並べ方をここ1か所へまとめている。
+ * 各行はcomputeWidgetLayoutが求めた上端の位置へ、上の余白として置く。
  */
 @Composable
 private fun WidgetLayer(
     content: WidgetContent,
     style: WidgetLayerStyle,
-    isHorizontal: Boolean,
-    showDate: Boolean,
-    showNextRing: Boolean,
-    dateTop: Dp,
-    timeTop: Dp,
-    nextRingTop: Dp,
+    layout: WidgetLayout,
     modifier: GlanceModifier,
 ) {
     val context = LocalContext.current
-    val dateStyle = TextStyle(
+    val secondaryStyle = TextStyle(
         color = style.secondaryColor,
         fontSize = style.secondaryFontSize,
-        fontFamily = style.fontStyle.family,
+        fontFamily = style.fontStyle.glanceFamily,
         fontWeight = style.secondaryWeight.glanceWeight,
     )
     // 時刻の行はGlanceのTextではなくAndroid標準のTextClock（RemoteViews）で描画する。
@@ -637,71 +363,65 @@ private fun WidgetLayer(
         fontSizeDp = style.timeFontSizeDp,
         colorProvider = style.timeColor,
     )
+    val nextTime = content.nextTime?.takeIf { layout.showNextRing }
 
-    if (isHorizontal) {
-        // 横並び配置：左に時刻、右に月日と次の鳴動を配置し、実体基準で上下中央に揃える
+    // 3つの行は、縦並びと横並びで置く箱が違うだけで中身は同じなので、ここで1回だけ定義する
+    val dateRow: @Composable () -> Unit = {
+        if (layout.showDate) {
+            Text(
+                text = content.date,
+                style = secondaryStyle,
+                modifier = GlanceModifier.padding(top = layout.dateTopDp.dp),
+                maxLines = 1,
+            )
+        }
+    }
+    val timeRow: @Composable () -> Unit = {
+        AndroidRemoteViews(
+            remoteViews = timeRemoteViews,
+            modifier = GlanceModifier.padding(top = layout.timeTopDp.dp),
+        )
+    }
+    val nextRingRow: @Composable () -> Unit = {
+        if (nextTime != null) {
+            NextRingRow(
+                time = nextTime,
+                style = secondaryStyle,
+                iconSize = style.iconSize,
+                iconSpacing = style.iconSpacing,
+                modifier = GlanceModifier.padding(top = layout.nextRingTopDp.dp),
+            )
+        }
+    }
+
+    if (layout.isHorizontal) {
+        // 横並び：左に時刻、右の列に月日と次の鳴動を重ねて置く
         Row(
             modifier = modifier,
             verticalAlignment = Alignment.Top,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AndroidRemoteViews(
-                remoteViews = timeRemoteViews,
-                modifier = GlanceModifier.padding(top = timeTop),
-            )
-            if (showDate || (showNextRing && content.nextTime != null)) {
-                Spacer(GlanceModifier.width(HORIZONTAL_SPACING))
+            timeRow()
+            if (layout.showDate || nextTime != null) {
+                Spacer(GlanceModifier.width(HORIZONTAL_SPACING_DP.dp))
                 Box(
                     modifier = GlanceModifier.fillMaxHeight(),
                     contentAlignment = Alignment.TopStart,
                 ) {
-                    if (showDate) {
-                        Text(
-                            text = content.date,
-                            style = dateStyle,
-                            modifier = GlanceModifier.padding(top = dateTop),
-                            maxLines = 1,
-                        )
-                    }
-                    if (showNextRing && content.nextTime != null) {
-                        NextRingRow(
-                            time = content.nextTime,
-                            style = dateStyle,
-                            iconSize = style.iconSize,
-                            iconSpacing = style.iconSpacing,
-                            modifier = GlanceModifier.padding(top = nextRingTop),
-                        )
-                    }
+                    dateRow()
+                    nextRingRow()
                 }
             }
         }
     } else {
-        // 縦並び配置（既定）：文字の実体位置に基づき、計算済みの各行の上部パディングでBoxへ配置する
+        // 縦並び（既定）：1つの箱へ3行を重ね、上の余白で上から月日、時刻、次の鳴動の位置へ置く
         Box(
             modifier = modifier,
             contentAlignment = Alignment.TopCenter,
         ) {
-            if (showDate) {
-                Text(
-                    text = content.date,
-                    style = dateStyle,
-                    modifier = GlanceModifier.padding(top = dateTop),
-                    maxLines = 1,
-                )
-            }
-            AndroidRemoteViews(
-                remoteViews = timeRemoteViews,
-                modifier = GlanceModifier.padding(top = timeTop),
-            )
-            if (showNextRing && content.nextTime != null) {
-                NextRingRow(
-                    time = content.nextTime,
-                    style = dateStyle,
-                    iconSize = style.iconSize,
-                    iconSpacing = style.iconSpacing,
-                    modifier = GlanceModifier.padding(top = nextRingTop),
-                )
-            }
+            dateRow()
+            timeRow()
+            nextRingRow()
         }
     }
 }

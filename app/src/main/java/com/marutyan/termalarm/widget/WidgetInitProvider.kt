@@ -5,13 +5,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
-import androidx.glance.appwidget.GlanceAppWidgetManager
-import androidx.glance.appwidget.updateAll
+import android.util.Log
 import com.marutyan.termalarm.data.Repositories
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -20,7 +20,11 @@ import kotlinx.coroutines.launch
  */
 object WidgetUpdateManager {
 
-    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    // 監視が例外で止まった場合も、アプリを落とさずログへ残す
+    private val scope = CoroutineScope(
+        Dispatchers.Default + SupervisorJob() +
+            CoroutineExceptionHandler { _, e -> Log.w(WIDGET_LOG_TAG, "タームの変更の監視が止まった", e) },
+    )
     private var isInitialized = false
 
     /**
@@ -34,14 +38,11 @@ object WidgetUpdateManager {
         val appContext = context.applicationContext
         scope.launch {
             val repository = Repositories.alarm(appContext)
-            // 初回読み込み時はウィジェット初期配置時の描画と重複するため除外する
-            repository.observeAll().drop(1).collect {
-                val glanceManager = GlanceAppWidgetManager(appContext)
-                val glanceIds = glanceManager.getGlanceIds(TermAlarmWidget::class.java)
-                if (glanceIds.isNotEmpty()) {
-                    WidgetUpdateScheduler.scheduleNextRefresh(appContext)
-                    runCatching { TermAlarmWidget().updateAll(appContext) }
-                }
+            // 最初の値も捨てない。起動の直後に変わった内容が最初の値に含まれることがあり、捨てると描き直されない。
+            // 同じ内容が続けて届いたときだけ描き直しを省く
+            repository.observeAll().distinctUntilChanged().collect {
+                // 1回の失敗で監視を止めないよう、ここで受け止める
+                runLoggingFailure("タームの変更に伴う描き直し") { refreshAllWidgets(appContext) }
             }
         }
     }

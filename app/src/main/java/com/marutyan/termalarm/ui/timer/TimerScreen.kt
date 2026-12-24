@@ -67,10 +67,13 @@ import com.marutyan.termalarm.domain.TimerState
 import com.marutyan.termalarm.domain.millisUntilNextSecondBoundary
 import com.marutyan.termalarm.domain.remainingMillis
 import com.marutyan.termalarm.ui.common.TermAlarmTopBar
+import com.marutyan.termalarm.ui.theme.isReduceMotionEnabled
 import com.marutyan.termalarm.ui.theme.pressScaleEffect
 import com.marutyan.termalarm.ui.theme.timerAddFadeSpec
 import com.marutyan.termalarm.ui.theme.timerAddSlideSpec
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** 右下に追加ボタンを浮かせる際のサイズ(dp)。設計図 design/Timer.dc.html に合わせるために定義する。 */
 val TIMER_ADD_BUTTON_SIZE = 60.dp
@@ -110,11 +113,17 @@ internal fun shouldShowTimerKeypad(timers: List<TimerState>?, isAddRequested: Bo
 @Composable
 fun TimerScreen(
     viewModel: TimerViewModel,
+    // 下の帯の「タイマー」をもう一度押した知らせ。追加画面を開いていたら一覧へ戻す
+    tabReselections: Flow<Unit> = emptyFlow(),
     onOpenSettings: () -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
 ) {
     var showAddScreen by rememberSaveable { mutableStateOf(false) }
+    // 追加画面を閉じる操作は置かないため、戻る操作のほか、下の帯の「タイマー」をもう一度押しても一覧へ戻す
+    LaunchedEffect(tabReselections) {
+        tabReselections.collect { showAddScreen = false }
+    }
     // 読み込みが終わるまではnull。0件かどうかがまだ決まっていないことを表す
     val loadedTimers by viewModel.timers.collectAsStateWithLifecycle()
     val timers = loadedTimers.orEmpty()
@@ -333,6 +342,10 @@ private fun rememberTickingNow(timers: List<TimerState>): Pair<Long, Long> {
     var nowElapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var nowWall by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(timers) {
+        // 一覧が変わった直後に時刻を取り直す。再開や延長では基準時刻が新しくなるため、
+        // 前の秒で取った時刻のまま描くと、次の更新までの間だけ残り時間が1秒多く見える
+        nowElapsed = SystemClock.elapsedRealtime()
+        nowWall = System.currentTimeMillis()
         while (true) {
             delay(millisUntilNextSecondBoundary(timers, SystemClock.elapsedRealtime(), System.currentTimeMillis()))
             nowElapsed = SystemClock.elapsedRealtime()

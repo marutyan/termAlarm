@@ -128,14 +128,26 @@ class AlarmRepositoryTest {
 
         val today = LocalDate.of(2024, 1, 3)
         val now = ZonedDateTime.of(today, LocalTime.of(8, 0), TOKYO)
-        repository.endTodaySession(id, now)
+        repository.endTodaySession(id, now, now)
 
         assertEquals(today, repository.getById(id)?.skippedSessionStart)
     }
 
     @Test
+    fun `曜日なしタームの当日終了はオフにして保存し、保存した内容を返す`() = runTest {
+        val repository = AlarmRepository(FakeAlarmDao())
+        val id = repository.add(schedule(startMinutes = 7 * 60, endMinutes = 9 * 60))
+
+        val now = ZonedDateTime.of(LocalDate.of(2024, 1, 3), LocalTime.of(8, 0), TOKYO)
+        val returned = repository.endTodaySession(id, now, now)
+
+        assertEquals(false, repository.getById(id)?.enabled)
+        assertEquals(repository.getById(id), returned)
+    }
+
+    @Test
     fun `日をまたぐセッションでは当日終了が前日をセッション開始日として書き込む`() = runTest {
-        // 23:00-01:00のセッション中、日付が変わった直後(0:15)に「今日はもう止める」を押した場合、
+        // 23:00-01:00のセッション中、日付が変わった直後(0:15)に「タームを終了」を押した場合、
         // 属するセッションは前日23:00に始まったものなのでskippedSessionStartは前日になる
         val repository = AlarmRepository(FakeAlarmDao())
         val id = repository.add(schedule(startMinutes = 23 * 60, endMinutes = 60))
@@ -143,7 +155,7 @@ class AlarmRepositoryTest {
         val monday = LocalDate.of(2024, 1, 1)
         val tuesday = monday.plusDays(1)
         val now = ZonedDateTime.of(tuesday, LocalTime.of(0, 15), TOKYO)
-        repository.endTodaySession(id, now)
+        repository.endTodaySession(id, now, now)
 
         assertEquals(monday, repository.getById(id)?.skippedSessionStart)
     }
@@ -151,7 +163,69 @@ class AlarmRepositoryTest {
     @Test
     fun `存在しないidへの当日終了は何も起きない`() = runTest {
         val repository = AlarmRepository(FakeAlarmDao())
-        repository.endTodaySession(999L, ZonedDateTime.now(TOKYO))
+        val now = ZonedDateTime.now(TOKYO)
+        assertNull(repository.endTodaySession(999L, now, now))
         assertNull(repository.getById(999L))
+    }
+
+    /**
+     * 二度寝チェックの予約時刻を書いて読み直せること、nullで予約なしへ戻せることを検証する。
+     * 再起動の後に予約を入れ直すとき、この値を読んで判断するため。
+     */
+    @Test
+    fun `二度寝チェックの予約時刻を書いて読み直せてnullで消せる`() = runTest {
+        val repository = AlarmRepository(FakeAlarmDao())
+        val id = repository.add(schedule(startMinutes = 7 * 60, endMinutes = 9 * 60))
+        assertNull(repository.getById(id)?.pendingWakeCheckAt)
+
+        repository.setPendingWakeCheck(id, 1_700_000_000_000L)
+        assertEquals(1_700_000_000_000L, repository.getById(id)?.pendingWakeCheckAt)
+
+        repository.setPendingWakeCheck(id, null)
+        assertNull(repository.getById(id)?.pendingWakeCheckAt)
+    }
+
+    /**
+     * 編集画面は予約時刻を持たずにタームを組み立て直して保存する。そのときに予約が消えないことを検証する。
+     */
+    @Test
+    fun `予約時刻を持たないタームを保存しても二度寝チェックの予約は残る`() = runTest {
+        val repository = AlarmRepository(FakeAlarmDao())
+        val id = repository.add(schedule(startMinutes = 7 * 60, endMinutes = 9 * 60))
+        repository.setPendingWakeCheck(id, 1_700_000_000_000L)
+
+        repository.update(schedule(startMinutes = 8 * 60, endMinutes = 9 * 60).copy(id = id))
+
+        val loaded = repository.getById(id)
+        assertEquals(8 * 60, loaded?.startMinutes)
+        assertEquals(1_700_000_000_000L, loaded?.pendingWakeCheckAt)
+    }
+
+    @Test
+    fun `範囲の外でオンにすると有効だけが変わる`() = runTest {
+        val repository = AlarmRepository(FakeAlarmDao())
+        val skipped = LocalDate.of(2024, 1, 1)
+        val id = repository.add(schedule(startMinutes = 7 * 60, endMinutes = 9 * 60, skippedSessionStart = skipped))
+        repository.setEnabled(id, false)
+
+        val now = ZonedDateTime.of(LocalDate.of(2024, 1, 3), LocalTime.of(6, 0), TOKYO)
+        repository.turnOn(id, now)
+
+        assertEquals(true, repository.getById(id)?.enabled)
+        assertEquals(skipped, repository.getById(id)?.skippedSessionStart)
+    }
+
+    @Test
+    fun `一回きりのタームを範囲の途中でオンにすると今日を飛ばして保存する`() = runTest {
+        val repository = AlarmRepository(FakeAlarmDao())
+        val id = repository.add(schedule(startMinutes = 7 * 60, endMinutes = 9 * 60))
+        repository.setEnabled(id, false)
+
+        val today = LocalDate.of(2024, 1, 3)
+        val returned = repository.turnOn(id, ZonedDateTime.of(today, LocalTime.of(8, 0), TOKYO))
+
+        assertEquals(true, repository.getById(id)?.enabled)
+        assertEquals(today, repository.getById(id)?.skippedSessionStart)
+        assertEquals(repository.getById(id), returned)
     }
 }

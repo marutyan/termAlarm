@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * ホーム画面のデータ状態と操作イベントを管轄するViewModel。
@@ -25,7 +27,7 @@ class HomeViewModel(
 
     /** 登録されているタームの最新一覧を提供するStateFlow。通常アラーム（開始と終了が同じもの）は除外する。 */
     val terms: StateFlow<List<AlarmSchedule>> = repository.observeAll()
-        .map { list -> list.filter { it.startMinutes != it.endMinutes } }
+        .map { list -> list.filterNot { it.isSingleAlarm } }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
@@ -37,21 +39,31 @@ class HomeViewModel(
      * 保存するだけでなく予約も入れ直す。保存だけだと、切り替えても鳴らない・鳴り続けるため。
      */
     fun toggleEnabled(schedule: AlarmSchedule, enabled: Boolean) {
-        viewModelScope.launch { scheduleStore.setEnabled(schedule.id, enabled) }
+        viewModelScope.launch {
+            cardEditMutex.withLock { scheduleStore.setEnabled(schedule.id, enabled) }
+        }
     }
+
+    /**
+     * カードの上の操作（有効・無効の切り替えと曜日の切り替え）を1件ずつ順に行うための鍵。
+     * 曜日の保存は行全体を書き戻すため、続けて押したときに読み直しと書き込みが入れ違うと、
+     * 先の操作の結果が古い行で上書きされて消える。
+     */
+    private val cardEditMutex = Mutex()
 
     /**
      * カードの上で押された曜日を、繰り返す曜日へ入れたり外したりする。
      * 編集画面を開かずにその場で直せるようにするために用いる。
+     * 画面に出ている行は古いことがある（自動オフや「タームを終了」の直後など）ため、
+     * 保存の直前に最新の行を読み、曜日だけを書き換える。
      */
-    fun toggleDay(schedule: AlarmSchedule, day: DayOfWeek) {
+    fun toggleDay(id: Long, day: DayOfWeek) {
         viewModelScope.launch {
-            val days = if (day in schedule.repeatDays) {
-                schedule.repeatDays - day
-            } else {
-                schedule.repeatDays + day
+            cardEditMutex.withLock {
+                val latest = repository.getById(id) ?: return@withLock
+                val days = if (day in latest.repeatDays) latest.repeatDays - day else latest.repeatDays + day
+                scheduleStore.update(latest.copy(repeatDays = days))
             }
-            scheduleStore.update(schedule.copy(repeatDays = days))
         }
     }
 

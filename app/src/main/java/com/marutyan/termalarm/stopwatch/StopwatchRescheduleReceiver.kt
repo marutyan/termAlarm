@@ -11,14 +11,14 @@ import com.marutyan.termalarm.domain.rebaseStopwatchAfterReboot
 
 /**
  * 端末再起動後・アプリ更新後にストップウォッチを復元する
- * （docs/SPEC.md「端末を再起動しても計測を続ける」）。
+ * （docs/SPEC.md「ストップウォッチ」）。
  *
  * アプリを入れ替えるとサービスも通知も消えるため、計測中でも経過が見えなくなる。
- * 再起動と同じ手順で立て直す。
- * alarm/AlarmRescheduleReceiver.ktは書き込み範囲外のため既存のBOOT_COMPLETED受信口には相乗りせず、
- * stopwatch専用の別Receiverとして新設した(timer機能のTimerRescheduleReceiverと同じ方針)。
- * RUNNING中だった場合だけSystemClock.elapsedRealtime()を現在値へ張り直し
- * (起動直後はelapsedRealtimeが0から数え直されるため)、通知を再開するためフォアグラウンドサービスも起こす。
+ * どちらの契機でも、計測中なら通知のサービスを起こし直す。
+ * アラームの受け口(alarm/AlarmRescheduleReceiver)とは別の受け口にして、ストップウォッチの手順を
+ * このパッケージに閉じる(timer機能のTimerRescheduleReceiverと同じ方針)。
+ * 再起動の後(BOOT_COMPLETED)だけ、RUNNING中の基準を壁時計の差分で現在のelapsedRealtimeへ張り直す
+ * (起動直後はelapsedRealtimeが0から数え直されるため)。
  */
 class StopwatchRescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -32,13 +32,17 @@ class StopwatchRescheduleReceiver : BroadcastReceiver() {
 
         // Receiverが受け取るContextは短命なので、アプリ全体のものへ持ち替える
         val appContext = context.applicationContext
+        // 再起動したときだけ壁時計の差分で張り直す。アプリの更新では、時計の変更の影響を受けないよう張り直さない
+        val rebooted = intent.action == Intent.ACTION_BOOT_COMPLETED
         runAsync {
             val repository = Repositories.stopwatch(appContext)
-            val state = repository.getStateOnce()
-            if (state.runState == StopwatchRunState.RUNNING) {
+            if (rebooted) {
                 val nowElapsed = SystemClock.elapsedRealtime()
                 val nowWall = System.currentTimeMillis()
-                repository.updateState(rebaseStopwatchAfterReboot(state, nowElapsed, nowWall))
+                // 読みと書きの間に画面の操作が入っても、その結果を古い値で上書きしない
+                repository.updateStateAtomically { rebaseStopwatchAfterReboot(it, nowElapsed, nowWall) }
+            }
+            if (repository.getStateOnce().runState == StopwatchRunState.RUNNING) {
                 StopwatchForegroundService.ensureRunning(appContext)
             }
         }

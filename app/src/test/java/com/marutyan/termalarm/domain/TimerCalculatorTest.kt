@@ -103,6 +103,67 @@ class TimerCalculatorTest {
         assertEquals(TimerRunState.RUNNING, bExtended.runState)
     }
 
+    // --- 延長の後のリセットと停止 ---
+    // 延長しても元の設定時間は変わらず、リセットと停止はその長さへ戻す
+
+    @Test
+    fun `延長しないでリセットすると設定時間へ戻る`() {
+        val running = startTimer(id = 1L, label = "t", durationMillis = 300_000L, nowElapsedRealtime = 0L, nowWallClockMillis = 0L)
+        val reset = resetTimer(running, nowElapsedRealtime = 100_000L, nowWallClockMillis = 100_000L)
+        assertEquals(300_000L, reset.totalMillis)
+        assertEquals(300_000L, reset.remainingMillisAtAnchor)
+        assertEquals(300_000L, reset.originalTotalMillis)
+        assertEquals(TimerRunState.PAUSED, reset.runState)
+    }
+
+    @Test
+    fun `動作中に延長してからリセットすると延長前の設定時間へ戻る`() {
+        // 5分のタイマーを開始し、2分後に1分延長した。残りは3分+1分=4分、設定時間は6分
+        val running = startTimer(id = 1L, label = "t", durationMillis = 300_000L, nowElapsedRealtime = 0L, nowWallClockMillis = 0L)
+        val extended = extendTimer(running, 60_000L, nowElapsedRealtime = 120_000L, nowWallClockMillis = 120_000L)
+        assertEquals(360_000L, extended.totalMillis)
+        assertEquals(240_000L, extended.remainingMillisAtAnchor)
+        assertEquals(300_000L, extended.originalTotalMillis)
+
+        val reset = resetTimer(extended, nowElapsedRealtime = 130_000L, nowWallClockMillis = 130_000L)
+        assertEquals(300_000L, reset.totalMillis)
+        assertEquals(300_000L, reset.remainingMillisAtAnchor)
+        assertEquals(TimerRunState.PAUSED, reset.runState)
+    }
+
+    @Test
+    fun `鳴動中に延長してから停止すると延長前の設定時間へ戻る`() {
+        // 5分のタイマーが鳴り、+1分を押した。1分のタイマーとして動き直すが、元の5分は残る
+        val running = startTimer(id = 1L, label = "t", durationMillis = 300_000L, nowElapsedRealtime = 0L, nowWallClockMillis = 0L)
+        val finished = finishTimer(running, nowElapsedRealtime = 300_000L, nowWallClockMillis = 300_000L)
+        val extended = extendTimer(finished, 60_000L, nowElapsedRealtime = 305_000L, nowWallClockMillis = 305_000L)
+        assertEquals(60_000L, extended.totalMillis)
+        assertEquals(300_000L, extended.originalTotalMillis)
+
+        // 停止は「1分」ではなく「5分」へ戻す
+        val stopped = resetTimer(extended, nowElapsedRealtime = 310_000L, nowWallClockMillis = 310_000L)
+        assertEquals(300_000L, stopped.totalMillis)
+        assertEquals(300_000L, stopped.remainingMillisAtAnchor)
+        assertEquals(TimerRunState.PAUSED, stopped.runState)
+    }
+
+    @Test
+    fun `一時停止中に2回延長してからリセットすると延長前の設定時間へ戻る`() {
+        // 5分のタイマーを1分後に一時停止し(残り4分)、1分ずつ2回延長した。残り6分、設定時間は7分
+        val running = startTimer(id = 1L, label = "t", durationMillis = 300_000L, nowElapsedRealtime = 0L, nowWallClockMillis = 0L)
+        val paused = pauseTimer(running, nowElapsedRealtime = 60_000L, nowWallClockMillis = 60_000L)
+        val once = extendTimer(paused, 60_000L, nowElapsedRealtime = 70_000L, nowWallClockMillis = 70_000L)
+        val twice = extendTimer(once, 60_000L, nowElapsedRealtime = 80_000L, nowWallClockMillis = 80_000L)
+        assertEquals(420_000L, twice.totalMillis)
+        assertEquals(360_000L, twice.remainingMillisAtAnchor)
+        assertEquals(300_000L, twice.originalTotalMillis)
+
+        val reset = resetTimer(twice, nowElapsedRealtime = 90_000L, nowWallClockMillis = 90_000L)
+        assertEquals(300_000L, reset.totalMillis)
+        assertEquals(300_000L, reset.remainingMillisAtAnchor)
+        assertEquals(TimerRunState.PAUSED, reset.runState)
+    }
+
     // --- 完了判定 ---
 
     @Test
@@ -150,6 +211,88 @@ class TimerCalculatorTest {
         val rebased = rebaseTimerAfterReboot(paused, nowElapsedRealtime = 100L, nowWallClockMillis = 999_999L)
         // RUNNING以外は対象外でそのまま返る
         assertEquals(paused, rebased)
+    }
+
+    // --- 再起動の判定 ---
+    // 計算の中では、elapsedRealtimeが基準より小さいときだけ再起動とみなす。
+    // 再起動したと分かっている受け口だけが、壁時計の差分で張り直す
+
+    private val wallStart = 1_700_000_000_000L
+
+    @Test
+    fun `elapsedRealtimeが基準と同じなら再起動とみなさず1小さければみなす`() {
+        assertFalse(isRebootedSinceAnchor(anchorElapsedRealtime = 120_000L, nowElapsedRealtime = 120_000L))
+        assertTrue(isRebootedSinceAnchor(anchorElapsedRealtime = 120_000L, nowElapsedRealtime = 119_999L))
+    }
+
+    @Test
+    fun `時計を稼働時間より大きく進めても残り時間はずれない`() {
+        // 起動から2分で10分のタイマーを始め、1分後に時計を3分進めた。進めた量(3分)は稼働時間(2分)より大きい
+        val running = startTimer(id = 1L, label = "t", durationMillis = 600_000L, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart)
+        val nowElapsed = 180_000L
+        val nowWall = wallStart + 60_000L + 180_000L
+        assertFalse(isRebootedSinceAnchor(120_000L, nowElapsed))
+        // 実際に経ったのは1分なので、残りは9分
+        assertEquals(540_000L, remainingMillis(running, nowElapsed, nowWall))
+        assertFalse(isDue(running, nowElapsed, nowWall))
+    }
+
+    @Test
+    fun `時計を戻しても残り時間はずれない`() {
+        val running = startTimer(id = 1L, label = "t", durationMillis = 600_000L, nowElapsedRealtime = 120_000L, nowWallClockMillis = wallStart)
+        // 1分後に時計を1時間戻した
+        assertEquals(540_000L, remainingMillis(running, 180_000L, wallStart + 60_000L - 3_600_000L))
+    }
+
+    @Test
+    fun `再起動後に経過が基準を追い越したら受け口の張り直しで壁時計の差分を数える`() {
+        // 起動から1分で15分のタイマーを始め、10分後に再起動した。新しい起動から2分の時点では、
+        // elapsedRealtime(2分)が基準(1分)より大きいので、計算の中では再起動に気づけない
+        val running = startTimer(id = 1L, label = "t", durationMillis = 900_000L, nowElapsedRealtime = 60_000L, nowWallClockMillis = wallStart)
+        val nowElapsed = 120_000L
+        val nowWall = wallStart + 600_000L + 120_000L
+        assertFalse(isRebootedSinceAnchor(60_000L, nowElapsed))
+
+        // 起動完了の受け口が張り直すと、壁時計で経った12分を引いて残り3分になる
+        val rebased = rebaseTimerAfterReboot(running, nowElapsed, nowWall)
+        assertEquals(180_000L, rebased.remainingMillisAtAnchor)
+        assertEquals(nowElapsed, rebased.anchorElapsedRealtime)
+        assertEquals(nowWall, rebased.anchorWallClockMillis)
+        assertEquals(180_000L, remainingMillis(rebased, nowElapsed, nowWall))
+    }
+
+    @Test
+    fun `再起動の後に張り直してから時計を直しても残り時間はずれない`() {
+        // 上と同じく張り直した後、30秒後に時計を5分進めた
+        val running = startTimer(id = 1L, label = "t", durationMillis = 900_000L, nowElapsedRealtime = 60_000L, nowWallClockMillis = wallStart)
+        val rebased = rebaseTimerAfterReboot(running, 120_000L, wallStart + 720_000L)
+        // 張り直した時点の残り3分から、実際に経った30秒だけ減る
+        assertEquals(150_000L, remainingMillis(rebased, 150_000L, wallStart + 720_000L + 30_000L + 300_000L))
+    }
+
+    @Test
+    fun `再起動をまたいで期限を過ぎたら0になった時刻は今にする`() {
+        // 起動から1分で10秒のタイマーを始め、再起動後の起動から30秒の時点で気づいた(壁時計では10分後)
+        val running = startTimer(id = 1L, label = "t", durationMillis = 10_000L, nowElapsedRealtime = 60_000L, nowWallClockMillis = wallStart)
+        val nowElapsed = 30_000L
+        val nowWall = wallStart + 600_000L
+        assertTrue(isDue(running, nowElapsed, nowWall))
+        val finished = finishTimer(running, nowElapsed, nowWall)
+        assertEquals(nowElapsed, finished.anchorElapsedRealtime)
+        assertEquals(0L, overdueMillis(finished, nowElapsed, nowWall))
+    }
+
+    // --- サービスを立てておくかの判定 ---
+
+    @Test
+    fun `動作中か鳴動中があれば数字が進むタイマーがある`() {
+        val running = startTimer(id = 1L, label = "t", durationMillis = 10_000L, nowElapsedRealtime = 0L, nowWallClockMillis = 0L)
+        val paused = pauseTimer(running, nowElapsedRealtime = 1_000L, nowWallClockMillis = 1_000L)
+        val finished = finishTimer(running, nowElapsedRealtime = 10_000L, nowWallClockMillis = 10_000L)
+        assertTrue(hasTickingTimer(listOf(paused, running)))
+        assertTrue(hasTickingTimer(listOf(paused, finished)))
+        assertFalse(hasTickingTimer(listOf(paused)))
+        assertFalse(hasTickingTimer(emptyList()))
     }
 
     // --- 画面を描き直す間隔 ---

@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -485,8 +486,8 @@ private fun WeeklyBarColumn(
                                 cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
                             )
                         }
-                        bar.isToday && !bar.isDone -> {
-                            // 今日の破線枠（残りの高さの半分を目安に描画）
+                        bar.isOngoing || (bar.isToday && !bar.isDone) -> {
+                            // 今日でまだ結果が無い日と進行中のセッションの日の破線枠（残りの高さの半分を目安に描画）
                             val barHeightPx = (size.height * 0.5f).coerceAtMost(size.height)
                             val stroke = Stroke(
                                 width = 1.dp.toPx(),
@@ -577,7 +578,7 @@ private fun DailyRecordList(
 
 /**
  * 1日分の実績行コンポーネント。
- * 日付、回数、所要時間を横並びで配置し、底面に区切り線を描画する。
+ * 日付、タームの名前と所要時間、回数を横並びで配置し、底面に区切り線を描画する。
  */
 @Composable
 private fun DailyRecordRow(
@@ -625,15 +626,17 @@ private fun DailyRecordRow(
             modifier = Modifier.width(72.dp),
         )
 
-        // 開始から起きるまでにかかった時間
+        // タームの名前と、開始から起きるまでにかかった時間。同じ日に複数のタームがある行を名前で見分ける
         Text(
-            text = row.durationText,
+            text = listOfNotNull(row.termName, row.durationText).joinToString(" · "),
             style = TextStyle(
                 fontFamily = IbmPlexMono,
                 fontSize = 13.sp,
                 fontFeatureSettings = "tnum",
                 color = subtleTextColor,
             ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
 

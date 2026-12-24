@@ -2,7 +2,6 @@ package com.marutyan.termalarm.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -10,6 +9,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -31,10 +31,10 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * 「今日はもう止める」の当日終了とゲームの振る舞いを保証する。
+ * 「タームを終了」とゲームの振る舞いを保証する。
  * 出題なしは確認だけで終了し、出題ありはゲーム画面を経由し、正解のときだけ当日終了が実行される。
  *
- * ゲームは出題のたびに6種類からランダムに1つ選ばれ、種類ごとに画面が異なる(docs/SPEC.md「ゲーム」)。
+ * ゲームは出題のたびにランダムに1つ選ばれ、種類ごとに画面が異なる(docs/SPEC.md「種類」)。
  * このテストではSkipGameViewModelがRandomをコンストラクタ引数で受け取れる(既定はRandom.Default)ことを使い、
  * テストからRandom(seed)を渡して出題を固定し、その上でviewModel.uiState.questionを直接読んで
  * 実際に出た種類ごとに正しい操作を行う(種類による分岐)。「端末を振る」はセンサー入力を実機テストから
@@ -81,7 +81,14 @@ class EndTodaySessionTest {
         val id = runBlocking { repository.add(defaultTestSchedule(challengeTiming = ChallengeTiming.EVERY_TIME, startMinutes = 0, endMinutes = 23 * 60 + 59)) }
         lateinit var viewModel: SkipGameViewModel
         composeTestRule.setContent {
-            viewModel = remember { SkipGameViewModel(repository, testAppContext(), id, hasShakeSensor = false, random = Random(0)) }
+            viewModel = remember { SkipGameViewModel(
+                    repository,
+                    testAppContext(),
+                    id,
+                    hasShakeSensor = false,
+                    random = Random(0),
+                    scheduleStore = TestScheduleStore(repository),
+                ) }
             SkipGameScreen(viewModel = viewModel, onClose = {})
         }
         composeTestRule.waitUntil(5_000) { viewModel.uiState.question != null }
@@ -101,7 +108,14 @@ class EndTodaySessionTest {
             // 出題を固定する。乱数のままだと、問題文と選択肢に同じ文字が出て
                 // 押す先を決められない回があり、実行のたびに結果が変わっていた
                 viewModel = remember {
-                    SkipGameViewModel(repository, testAppContext(), id, hasShakeSensor = false, random = Random(0))
+                    SkipGameViewModel(
+                    repository,
+                    testAppContext(),
+                    id,
+                    hasShakeSensor = false,
+                    random = Random(0),
+                    scheduleStore = TestScheduleStore(repository),
+                )
                 }
             SkipGameScreen(viewModel = viewModel, onClose = {})
         }
@@ -142,12 +156,11 @@ class EndTodaySessionTest {
                 }
             }
             is GameQuestion.MemoryPairs -> {
-                // 全ペアを順に揃える
-                val glyphs = listOf("\u2605", "\u25CF", "\u25B2", "\u25A0", "\u25C6", "\u2660")
-                for (cardId in 0 until 6) {
-                    val matchingIndices = question.cards.mapIndexedNotNull { idx, c -> if (c == cardId) idx else null }
-                    matchingIndices.forEach { _ ->
-                        composeTestRule.onNodeWithText("?").performClick()
+                // 同じ絵柄の2枚を、絵柄ごとに続けてめくる。問題の札の並びから位置が分かる
+                val faceDown = question.cards.indices.toMutableList()
+                question.cards.distinct().forEach { cardId ->
+                    question.cards.indices.filter { question.cards[it] == cardId }.forEach { index ->
+                        flipMemoryCard(faceDown, index)
                     }
                 }
             }
@@ -187,11 +200,11 @@ class EndTodaySessionTest {
                 }
             }
             is GameQuestion.MemoryPairs -> {
-                // 不一致のペアを2枚タップ
-                val firstCardId = question.cards[0]
-                val mismatchIdx = question.cards.indexOfFirst { it != firstCardId }
-                composeTestRule.onAllNodesWithText("?")[0].performClick()
-                composeTestRule.onAllNodesWithText("?")[0].performClick()
+                // 絵柄の違う2枚をめくる
+                val faceDown = question.cards.indices.toMutableList()
+                val mismatchIdx = question.cards.indexOfFirst { it != question.cards[0] }
+                flipMemoryCard(faceDown, 0)
+                flipMemoryCard(faceDown, mismatchIdx)
             }
             is GameQuestion.Walk -> error("hasShakeSensor=falseのためWALKは出題されないはず")
         }
@@ -199,12 +212,21 @@ class EndTodaySessionTest {
 
     // NumericKeypadの数字ボタンを1文字ずつ押してから決定ボタンを押す。
     // 入力中の値がAnswerDisplayにも同じ文字として表示されるため、同じテキストのノードが2つになりうる。
-    // キーパッドは常にAnswerDisplayより後に構成されるため、最後のノード(onLast相当)を押す
+    // キーパッドは常にAnswerDisplayより後に構成されるため、最後のノード(onLast相当)を押す。
+    // 決定キーの文字は記号(✓)なので、読み上げ用の説明(「決定」)で探す
     private fun typeDigitsAndConfirm(digits: String, decideLabel: String) {
         digits.forEach { ch ->
             val nodes = composeTestRule.onAllNodesWithText(ch.toString())
             nodes[nodes.fetchSemanticsNodes().size - 1].performClick()
         }
-        composeTestRule.onNodeWithText(decideLabel).performClick()
+        composeTestRule.onNodeWithContentDescription(decideLabel).performClick()
+    }
+
+    // 神経衰弱の札を、問題の並びでの位置を指定してめくる。
+    // 伏せた札はどれも「?」と表示され、並び順に画面へ並ぶ。faceDownはまだ伏せている札の位置で、めくったら取り除く
+    private fun flipMemoryCard(faceDown: MutableList<Int>, index: Int) {
+        val position = faceDown.indexOf(index)
+        composeTestRule.onAllNodesWithText("?")[position].performClick()
+        faceDown.remove(index)
     }
 }

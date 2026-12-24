@@ -1,5 +1,7 @@
 package com.marutyan.termalarm.alarm
 
+import android.content.Context
+import android.media.AudioManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.animation.core.LinearEasing
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,8 +47,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -62,6 +70,41 @@ import com.marutyan.termalarm.ui.alarmedit.TermEndIcon
 import com.marutyan.termalarm.ui.theme.TEXT_MIN_SIZE
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.ibmPlexMonoFontFamily
+import com.marutyan.termalarm.ui.common.clockTimePattern
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** 音量の目盛の本数。[VolumeIndicator]の縦棒の数と、[alarmVolumeLevel]の段階の数をそろえる */
+private const val VOLUME_LEVEL_COUNT = 5
+
+/**
+ * 端末のアラーム音量を、音量の目盛の段階(1..5)へ直す。
+ * 音量が0でも鳴動は聞こえる最小の音で鳴るため、目盛は1本以上を灯す。
+ * 最大音量が取れない端末では、真ん中の3を返す。
+ */
+internal fun alarmVolumeLevel(currentVolume: Int, maxVolume: Int): Int {
+    if (maxVolume <= 0) return 3
+    return ((currentVolume.toFloat() / maxVolume) * VOLUME_LEVEL_COUNT).roundToInt().coerceIn(1, VOLUME_LEVEL_COUNT)
+}
+
+/**
+ * 端末のアラーム音量を読み、音量の目盛の段階(1..5)を返す。鳴動画面と解除チャレンジの画面で同じ目盛を出すために用いる。
+ * 鳴動中に音量を変えても追従しない。画面を開いた時点の値を出す。
+ */
+@Composable
+internal fun rememberAlarmVolumeLevel(): Int {
+    val context = LocalContext.current
+    return remember {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        // AudioManagerが取れないときは、alarmVolumeLevelが3を返すよう最大音量を0として渡す
+        alarmVolumeLevel(
+            currentVolume = audioManager?.getStreamVolume(AudioManager.STREAM_ALARM) ?: 0,
+            maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 0,
+        )
+    }
+}
 
 /**
  * 現在のアラーム音量を5段階の縦棒ゲージで表示するComposable。
@@ -234,6 +277,39 @@ internal fun RingingStopCard(
 }
 
 /**
+ * タームを読めなかった回の鳴動画面。問題を出さない回なので、鳴っている時刻と「ストップ」だけを出す。
+ * タームが消されたり読めなかったりしても、空白の画面で止める手段が無くなることを防ぐ。
+ */
+@Composable
+internal fun RingingStopOnlyContent(
+    occurrenceAt: ZonedDateTime,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val timeText = remember(occurrenceAt) {
+        occurrenceAt.format(DateTimeFormatter.ofPattern(clockTimePattern(false), Locale.getDefault()))
+    }
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 62.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = timeText,
+            style = TextStyle(
+                fontFamily = ibmPlexMonoFontFamily(200),
+                fontWeight = FontWeight.W200,
+                fontSize = 86.sp,
+                fontFeatureSettings = "tnum",
+                color = MaterialTheme.colorScheme.onSurface,
+            ),
+        )
+        RingingStopCard(nextOccurrenceText = "", onClick = onStop)
+    }
+}
+
+/**
  * ターム終了カードの長押し判定にかける時間（ミリ秒）。
  * 朝の誤操作によるターム全体の取り消しを防ぎ、意図した長押しのみを受け付けるために用いる。
  * 鳴動画面の「タームを終了」操作において、ゲージが満タンになり終了処理が実行されるまでの時間を規定する。
@@ -265,6 +341,7 @@ internal fun RingingEndTermCard(
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val currentOnClick by rememberUpdatedState(onClick)
+    val endTermLabel = stringResource(R.string.ringing_end_term)
     val progress = remember { Animatable(0f) }
     var isPressed by remember { mutableStateOf(false) }
 
@@ -298,6 +375,15 @@ internal fun RingingEndTermCard(
                 color = outlineColor,
                 shape = RoundedCornerShape(16.dp),
             )
+            // 長押しは独自のジェスチャーで判定しているため、そのままでは読み上げ機能から操作できない。
+            // ボタンとして読み上げさせ、長押しの操作を同じ処理へつなぐ
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onLongClick(label = endTermLabel) {
+                    currentOnClick()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 coroutineScope {
                     awaitEachGesture {

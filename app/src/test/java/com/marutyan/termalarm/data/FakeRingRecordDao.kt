@@ -18,22 +18,8 @@ class FakeRingRecordDao : RingRecordDao {
         return id
     }
 
-    override fun observeFrom(fromEpochDay: Long): Flow<List<RingRecordEntity>> =
-        records.map { list ->
-            list.filter { it.sessionStart >= fromEpochDay }.sortedBy { it.scheduledAt }
-        }
-
     override fun observeBetween(fromEpochDay: Long, toEpochDay: Long): Flow<List<RingRecordEntity>> =
         records.map { list ->
             list.filter { it.sessionStart in fromEpochDay..toEpochDay }.sortedBy { it.scheduledAt }
         }
-
-    override fun observeAll(): Flow<List<RingRecordEntity>> =
-        records.map { list -> list.sortedBy { it.scheduledAt } }
-
-    override suspend fun getBetween(fromEpochDay: Long, toEpochDay: Long): List<RingRecordEntity> =
-        records.value.filter { it.sessionStart in fromEpochDay..toEpochDay }.sortedBy { it.scheduledAt }
-
-    override suspend fun getAll(): List<RingRecordEntity> =
-        records.value.sortedBy { it.scheduledAt }
 }

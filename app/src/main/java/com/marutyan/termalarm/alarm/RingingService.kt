@@ -1,5 +1,6 @@
 package com.marutyan.termalarm.alarm
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -9,255 +10,299 @@ import android.content.pm.ServiceInfo
 import android.media.MediaPlayer
 import android.os.IBinder
 import android.os.Vibrator
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.marutyan.termalarm.R
-import com.marutyan.termalarm.data.Repositories
-import com.marutyan.termalarm.notification.NotificationChannels
 import com.marutyan.termalarm.data.AlarmRepository
+import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.data.SettingsRepository
 import com.marutyan.termalarm.domain.AlarmSchedule
+import com.marutyan.termalarm.domain.AppSettings
 import com.marutyan.termalarm.domain.StopMethod
-import com.marutyan.termalarm.domain.remainingOccurrenceCount
-import com.marutyan.termalarm.ui.common.clockTimePattern
+import com.marutyan.termalarm.notification.NotificationChannels
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kotlinx.coroutines.withContext
 
 /**
  * アラーム鳴動中だけ生存するフォアグラウンドサービス。音とバイブを鳴らし、全画面通知で
- * RingingActivityを起動する。停止・スヌーズ・当日終了の各操作はここで受け取り、AlarmSchedulerへ
- * 委譲して次回の予約まで行う（docs/SPEC.md「鳴動」節）。RingingActivityはボタン操作をIntentで
- * このサービスへ送るだけで、状態遷移の実体はすべてここに一本化する。
+ * RingingActivityを起動する。停止の操作はここで受け取り、記録を書いてAlarmSchedulerへ次回の予約を
+ * 委譲する（docs/SPEC.md「鳴動画面の操作」）。RingingActivityはボタン操作をIntentでこのサービスへ送るだけにする。
+ * 問題を出す回は、ミッションに正解したときの停止要求でだけ止める（docs/SPEC.md「解除チャレンジ」）。
+ *
+ * どの回が鳴っているかは[RingingSessionTracker]が持ち、その状態はメインスレッドからだけ書き換える。
+ * タームと設定の読み込み、音源を開く処理、記録の書き込みはメインスレッドの外で行う。
  */
 class RingingService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // 読み込み・音源の準備・記録の書き込みを動かす。想定外の例外でアプリごと落ちて鳴動が止まらないよう、ログを残して受け止める
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            Log.e(TAG, "鳴動の処理で想定外の例外が起きた", error)
+        },
+    )
+
+    private val tracker = RingingSessionTracker(ringingState)
+
+    // 鳴り始めの準備（タームと設定の読み込み、音源を開く）をしている処理。次の回が届いたら打ち切る
+    private var startupJob: Job? = null
 
     // 無操作のまま一定時間が過ぎたら自動で止めるための予約
     private var timeoutJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
+
+    // 音量を徐々に上げている処理。プレーヤーを解放する前に止める
+    private var fadeJob: Job? = null
     private var vibrator: Vibrator? = null
-    private var currentAlarmId: Long = -1L
-    private var currentTriggerAtMillis: Long = -1L
 
-    // いま鳴っているのが二度寝チェックか。止めたときにもう一度チェックを入れないために持つ
-    private var currentIsWakeCheck: Boolean = false
+    // いま前面に出している通知。同じ回が2度届いたときに、前面で立つ応答として出し直す
+    private var foregroundNotification: Notification? = null
 
-    // 鳴動中のoccurrenceの実時刻。domainの残り回数計算・当日終了のセッション判定に使う
-    private fun occurrenceAt(): ZonedDateTime =
-        ZonedDateTime.ofInstant(Instant.ofEpochMilli(currentTriggerAtMillis), ZoneId.systemDefault())
+    // 最後に受け取った開始要求の番号。畳むときに渡し、後から届いた鳴動の要求ごと止めないようにする
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
-            ACTION_STOP -> {
-                val method = intent.getStringExtra(EXTRA_STOP_METHOD)
-                val wasWakeCheck = currentIsWakeCheck
-                val stoppedOccurrence = occurrenceAt()
-                stopRinging(isTimeout = false, explicitStopMethod = method) { id ->
-                    AlarmScheduler.onStopped(this, id, stoppedOccurrence, wasWakeCheck)
-                }
-            }
+            ACTION_STOP -> stopOnRequest(
+                stopMethodFrom(intent),
+                // 載っていなければnull。どの回でも止めてよい要求(通知の「停止」や外部アプリ)として扱う
+                alarmId = intent.getLongExtra(EXTRA_ALARM_ID, -1L).takeIf { it != -1L },
+                triggerAtMillis = intent.takeIf { it.hasExtra(EXTRA_TRIGGER_AT_MILLIS) }
+                    ?.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, -1L),
+            )
             else -> startRinging(intent)
         }
         return START_NOT_STICKY
     }
 
-    private fun startRinging(intent: Intent?) {
-        val id = intent?.getLongExtra(EXTRA_ALARM_ID, -1L) ?: -1L
-        if (id == -1L) {
-            stopSelf()
+    /**
+     * 利用者からの停止要求を処理する。問題を出す回への正解以外の要求や、指定と別のタームへの要求は受け付けず、鳴らし続ける。
+     * 停止方法の指定が無い要求(通知の「停止」や外部アプリ)は、問題を解かずに止めたものとしてTAPで記録する。
+     */
+    private fun stopOnRequest(method: StopMethod?, alarmId: Long?, triggerAtMillis: Long?) {
+        val stopped = tracker.stopOnRequest(method, alarmId, triggerAtMillis)
+        if (stopped == null) {
+            // 鳴っていないときに止める要求が届いても、サービスを残さない。鳴っていればfinishIfIdleは何もしない
+            finishIfIdle()
             return
         }
-        // すでに別のタームが鳴っているなら、そちらを先に畳んでから切り替える。
-        // 畳まずに上書きすると、前のMediaPlayerを掴む手段が無くなって鳴り続け、
-        // そのタームの記録も次回の予約も行われないまま取り残される
-        if (currentAlarmId != -1L && currentAlarmId != id) {
-            handOverFromPreviousAlarm()
+        finishStoppedOccurrence(stopped, method ?: StopMethod.TAP)
+    }
+
+    /**
+     * 届いた回を鳴らし始める。いま別の回が鳴っていれば、同じタームでも別のタームでも先に畳む。
+     * 畳まずに上書きすると、前のMediaPlayerを掴む手段が無くなって鳴り続け、その回の記録も残らない。
+     */
+    private fun startRinging(intent: Intent?) {
+        val occurrence = occurrenceFrom(intent)
+        if (occurrence == null) {
+            finishIfIdle()
+            return
         }
-        currentAlarmId = id
-        currentIsWakeCheck = intent?.getBooleanExtra(EXTRA_IS_WAKE_CHECK, false) == true
-        currentTriggerAtMillis = intent?.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, System.currentTimeMillis())
-            ?: System.currentTimeMillis()
+        val started = tracker.start(occurrence)
+        if (started == null) {
+            // いま鳴っている回と同じ回が2度届いた。鳴らし直さず、記録も増やさない。
+            // startForegroundService()で届いた要求には前面で立つ応答が要るため、いまの通知を出し直す
+            startForegroundWith(foregroundNotification ?: placeholderNotification())
+            return
+        }
+        // 前の回の準備がまだ終わっていなければ打ち切る。終わった後に、この回の音や振動を上書きさせないため
+        startupJob?.cancel()
+        startupJob = null
+        releaseRingingResources()
+        // 押し出された回は利用者が止めたわけではないので、放置として記録する。
+        // 鳴ったこと自体は事実であり、記録から落とすと実績が実態とずれる（docs/SPEC.md「見せ方」）
+        started.replaced?.let { replaced -> recordAndReschedule(replaced, StopMethod.AUTO_SILENCED) }
 
         // startForegroundService()からは数秒以内にstartForeground()を呼ぶ必要がある。
         // タームを読み終えるのを待つと間に合わないことがあるため、まず中身の無い通知で立つ
-        startForegroundPlaceholder()
-        scope.launch {
-            val schedule = repository().getById(id)
-            if (schedule == null) {
-                stopSelf()
-                return@launch
+        startForegroundWith(placeholderNotification())
+        startupJob = scope.launch { prepareAndRing(occurrence, started.token) }
+    }
+
+    /**
+     * タームと設定を読み、音源を開いてから鳴らし始める。
+     * 読み込みに失敗しても起こすことを優先し、既定の設定（端末の既定の音と振動）で鳴らす。通知の「停止」で止められる。
+     */
+    private suspend fun prepareAndRing(occurrence: RingingOccurrence, token: Long) {
+        val schedule: AlarmSchedule?
+        val settings: AppSettings
+        try {
+            schedule = repository().getById(occurrence.alarmId)
+            // 鳴動を始める時点で一度だけ設定を読み、この回が終わるまで使い続ける。鳴動中に設定が変わることは想定しない
+            settings = settingsRepository().observe().first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "タームか設定を読めなかったため、既定の設定で鳴らす", e)
+            ringWith(occurrence, token, schedule = null, settings = AppSettings())
+            return
+        }
+        if (schedule == null) {
+            // 消されたタームは鳴らさない。記録する相手もいないので、記録せずに畳む
+            withContext(Dispatchers.Main) {
+                if (tracker.stop(token) != null) {
+                    sendRingingFinished()
+                    finishIfIdle()
+                }
             }
-            // 鳴動セッション開始時に一度だけ設定を読む。鳴動中に設定画面から値が変わることは想定しないため、
-            // 都度DBへ問い合わせず、この時点の値をセッション終了まで使い続ける
-            val settings = settingsRepository().observe().first()
-            startForegroundNotification(schedule)
+            return
+        }
+        ringWith(occurrence, token, schedule, settings)
+    }
+
+    /**
+     * 音源を開き、この回がまだ鳴らすべき回なら音・振動・通知・自動消音の予約を始める。
+     * scheduleがnullなのは読み込みに失敗したときで、通知にはタームの名前と残り回数を出さない。
+     */
+    private suspend fun ringWith(
+        occurrence: RingingOccurrence,
+        token: Long,
+        schedule: AlarmSchedule?,
+        settings: AppSettings,
+    ) {
+        // 音源を開く処理は数百ミリ秒かかることがあるため、メインスレッドの外で行う
+        val player = SoundFadeIn.prepareRinging(this, settings.alarmSoundUri)
+        // 準備の途中で打ち切られていても、結果は必ずメインスレッドで受け取る。
+        // 受け取らずに捨てると、開いた音源を解放する手段が無くなる
+        withContext(NonCancellable + Dispatchers.Main) {
+            if (!tracker.isCurrent(token)) {
+                // 準備の間に別の回が始まったか、止められた。この回の音は鳴らさない
+                player?.release()
+                return@withContext
+            }
+            // タームを読めなかったときは問題を出す回か分からない。止める手段を無くさないよう、正解なしで止められる回として扱う
+            val requiresChallenge = schedule != null && ringingRequiresChallenge(schedule, occurrence)
+            tracker.markRequiresChallenge(token, requiresChallenge)
+            // 通知を出せなくても音と振動は止めない。起こすことを優先し、止める経路はアプリの入口に任せる
+            runCatching { startForegroundNotification(occurrence, schedule, requiresChallenge) }
+                .onFailure { Log.e(TAG, "鳴動中の通知を出せなかった", it) }
             // 鳴り始めた時点で「次のアラーム」の予告は役目を終える。次回分は停止後に出し直される
-            AlarmNotifications.cancelUpcoming(this@RingingService, id)
-            playSound(settings.alarmSoundUri, settings.fadeInSeconds)
-            if (settings.vibration) startVibration()
-            settings.silenceAfterMinutes?.let { scheduleAutoStop(it) }
+            AlarmNotifications.cancelUpcoming(this@RingingService, occurrence.alarmId)
+            mediaPlayer = player
+            fadeJob = player?.let { SoundFadeIn.beginRinging(scope, it, settings.fadeInSeconds) }
+            // 音を開けなかったときは、振動の設定がオフでも振動させる。何も鳴らないと寝ている人は気づけない
+            if (settings.vibration || player == null) {
+                vibrator = AlarmVibration.start(this@RingingService)
+            }
+            settings.silenceAfterMinutes?.let { scheduleAutoStop(it, token) }
         }
     }
 
-    /**
-     * 別のタームが鳴り始めるとき、いま鳴っているぶんを畳む。
-     *
-     * 利用者が止めたわけではないので、放置として記録する。
-     * 鳴ったこと自体は事実であり、記録から落とすと実績が実態とずれる。
-     */
-    private fun handOverFromPreviousAlarm() {
-        val previousId = currentAlarmId
-        val previousTrigger = currentTriggerAtMillis
-        val previousIsWakeCheck = currentIsWakeCheck
-        val previousOccurrence = occurrenceAt()
-        currentAlarmId = -1L
-        releaseRingingResources()
-        scope.launch {
-            runCatching {
-                recordRingSession(
-                    previousId,
-                    previousTrigger,
-                    isTimeout = true,
-                    explicitStopMethod = StopMethod.AUTO_SILENCED.name,
-                )
-            }
-            runCatching {
-                AlarmScheduler.onStopped(
-                    this@RingingService,
-                    previousId,
-                    previousOccurrence,
-                    previousIsWakeCheck,
-                )
-            }
-        }
-    }
-
-    // 一定時間(設定「消音までの時間」)操作が無ければ、無視されたものとして
-    // 「停止」と同じ扱いにする（docs/SPEC.md「無視（放置）」）
-    private fun scheduleAutoStop(silenceMinutes: Int) {
-        val wasWakeCheck = currentIsWakeCheck
-        val stoppedOccurrence = occurrenceAt()
-        timeoutJob = scope.launch {
+    // 一定時間(設定「消音までの時間」)操作が無ければ、放置されたものとして止める（docs/SPEC.md「記録する内容」）。
+    // 鳴動の状態を書き換えるため、メインスレッドで動かす
+    private fun scheduleAutoStop(silenceMinutes: Int, token: Long) {
+        timeoutJob = scope.launch(Dispatchers.Main) {
             delay(silenceMinutes * 60_000L)
-            stopRinging(isTimeout = true, explicitStopMethod = StopMethod.AUTO_SILENCED.name) { id ->
-                AlarmScheduler.onStopped(this@RingingService, id, stoppedOccurrence, wasWakeCheck)
-            }
+            // 前の回の予約が後から始まった回を止めないよう、この回がまだ鳴っているときだけ止める
+            tracker.stop(token)?.let { finishStoppedOccurrence(it, StopMethod.AUTO_SILENCED) }
         }
     }
 
-    /**
-     * 音・バイブ・自動消音の予約を片付ける。
-     * 停止のときと、別のタームへ切り替えるときの両方から使う。
-     */
+    /** 音・振動・音量の上げ下げ・自動消音の予約を片付ける。停止のときと、次の回へ切り替えるときの両方から使う */
     private fun releaseRingingResources() {
         timeoutJob?.cancel()
         timeoutJob = null
+        fadeJob?.cancel()
+        fadeJob = null
         mediaPlayer?.let { player -> runCatching { player.stop() }; player.release() }
         mediaPlayer = null
         vibrator?.cancel()
         vibrator = null
     }
 
-    private fun stopRinging(
-        isTimeout: Boolean = false,
-        explicitStopMethod: String? = null,
-        reschedule: suspend (Long) -> Unit,
-    ) {
-        val id = currentAlarmId
-        // 鳴動画面の「ストップ」と通知の「停止」がほぼ同時に届くと、
-        // 記録が二重に入り予約も二重に走る。片方だけを通す
-        if (id == -1L) return
-        val triggerMillis = currentTriggerAtMillis
-        currentAlarmId = -1L
+    /**
+     * [tracker]が止めた回の後片付けをする。音と振動を止め、鳴動画面を閉じさせ、記録と次回の予約を書く。
+     * 止める判断は[tracker]が1度だけ回を返すことで済んでいるため、画面と通知から同時に届いても記録は二重にならない。
+     */
+    private fun finishStoppedOccurrence(stopped: RingingOccurrence, stopMethod: StopMethod) {
+        startupJob?.cancel()
+        startupJob = null
         releaseRingingResources()
+        sendRingingFinished()
+        recordAndReschedule(stopped, stopMethod)
+    }
 
-        // 通知の操作ボタンから止めた場合、ロック画面に出ている鳴動画面が取り残されるため閉じさせる
-        sendBroadcast(Intent(ACTION_RINGING_FINISHED).setPackage(packageName))
-
+    /**
+     * 止まった回の記録を書き、次回の予約を入れ直す。書き終えたら、鳴っている回が無ければサービスを畳む。
+     * 書き込みの途中で畳むと書き込みが打ち切られるため、件数を[tracker]へ数えさせる。
+     */
+    private fun recordAndReschedule(occurrence: RingingOccurrence, stopMethod: StopMethod) {
+        tracker.beginRecord()
         scope.launch {
-            try {
-                if (id != -1L) {
-                    // 記録の失敗で予約の入れ直しまで巻き添えにしない。記録は残らなくても鳴り続ける方が大事
-                    runCatching { recordRingSession(id, triggerMillis, isTimeout, explicitStopMethod) }
-                    runCatching { reschedule(id) }
-                }
-            } finally {
-                // 何が失敗しても前面サービスは必ず畳む。残すと通知が消えず、次の鳴動にも影響する
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+            // 記録の失敗で予約の入れ直しまで巻き添えにしない。記録が残らなくても、次の回が鳴る方が大事
+            runCatching { recordRingSession(occurrence, stopMethod) }
+                .onFailure { Log.e(TAG, "鳴動の記録を書けなかった", it) }
+            runCatching {
+                AlarmScheduler.onStopped(
+                    this@RingingService,
+                    occurrence.alarmId,
+                    occurrence.occurrenceAt(),
+                    occurrence.isWakeCheck,
+                )
+            }.onFailure { Log.e(TAG, "次回の予約を入れ直せなかった", it) }
+            withContext(Dispatchers.Main) {
+                tracker.finishRecord()
+                finishIfIdle()
             }
         }
     }
 
-    /**
-     * 鳴動停止時の実績を1件保存する。
-     * 停止方法、予定時刻、実停止時刻、セッション開始日、回数をDBに記録するために用いる。
-     */
-    private suspend fun recordRingSession(
-        alarmId: Long,
-        triggerMillis: Long,
-        isTimeout: Boolean,
-        explicitStopMethod: String?,
-    ) {
-        val schedule = repository().getById(alarmId) ?: return
-        val occurrenceAt = occurrenceAt()
-        val sessionStart = com.marutyan.termalarm.domain.sessionStartDate(schedule, occurrenceAt)
-        val totalCount = com.marutyan.termalarm.domain.occurrenceCount(schedule)
-        val remainingCount = com.marutyan.termalarm.domain.remainingOccurrenceCount(schedule, occurrenceAt)
-        val occurrenceIndex = (totalCount - remainingCount - 1).coerceAtLeast(0)
+    // 鳴っている回も書き込み中の記録も無ければ、前面サービスを畳む。
+    // 開始要求の番号を渡すのは、畳む直前に届いた次の鳴動の要求ごと止めないため
+    private fun finishIfIdle() {
+        if (!tracker.canFinish) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(lastStartId)
+    }
 
-        val stopMethod = explicitStopMethod ?: if (isTimeout) {
-            com.marutyan.termalarm.domain.StopMethod.AUTO_SILENCED.name
-        } else {
-            val hasChallenge = com.marutyan.termalarm.domain.challengeQuestionCount(schedule, occurrenceIndex) > 0
-            if (hasChallenge) com.marutyan.termalarm.domain.StopMethod.CHALLENGE.name else com.marutyan.termalarm.domain.StopMethod.TAP.name
-        }
-        val stoppedAt = if (isTimeout) null else System.currentTimeMillis()
+    // 鳴動画面へ閉じてよいと伝える。通知の操作ボタンや自動消音で止めたとき、ロック画面に鳴動画面が取り残されないようにする
+    private fun sendRingingFinished() {
+        sendBroadcast(Intent(ACTION_RINGING_FINISHED).setPackage(packageName))
+    }
 
-        Repositories.wakeRecord(this@RingingService).record(
-            alarmId = alarmId,
-            sessionStart = sessionStart.toEpochDay(),
-            scheduledAt = triggerMillis,
-            stoppedAt = stoppedAt,
+    /** 止まった回の実績を1件保存する。値の求め方は[ringRecordValues]にまとめてある */
+    private suspend fun recordRingSession(occurrence: RingingOccurrence, stopMethod: StopMethod) {
+        val schedule = repository().getById(occurrence.alarmId) ?: return
+        val values = ringRecordValues(
+            schedule = schedule,
+            occurrence = occurrence,
             stopMethod = stopMethod,
-            occurrenceIndex = occurrenceIndex,
+            nowMillis = System.currentTimeMillis(),
+        )
+        Repositories.wakeRecord(this).record(
+            alarmId = values.alarmId,
+            sessionStart = values.sessionStartEpochDay,
+            scheduledAt = values.scheduledAt,
+            stoppedAt = values.stoppedAt,
+            stopMethod = values.stopMethod,
+            occurrenceIndex = values.occurrenceIndex,
+            isWakeCheck = values.isWakeCheck,
         )
     }
 
-    // アラームの音を鳴らす。寝ている人を起こすため、設定「徐々に音量を上げる」の秒数かけて音量を上げる。
-    // 選ばれている音を開けないときの代わりの音はSoundFadeIn側が持つ
-    private fun playSound(soundUri: String?, fadeInSeconds: Int) {
-        mediaPlayer = SoundFadeIn.startRinging(this, scope, soundUri, fadeInSeconds)
-    }
-
-    private fun startVibration() {
-        vibrator = AlarmVibration.start(this)
-    }
-
-    /**
-     * 鳴動中に出す通知。純正の時計アプリと同じく、タイトルにアラームの名前、本文に鳴っている時刻を出し、
-     * 展開すると停止を押せるようにする。
-     */
     /**
      * 鳴っているタームを読み終える前に、フォアグラウンドとして立つためだけに出す通知。
      * 中身は[startForegroundNotification]がすぐ上書きする。
      */
-    private fun startForegroundPlaceholder() {
-        val notification = NotificationCompat.Builder(this, ensureChannel())
+    private fun placeholderNotification(): Notification =
+        NotificationCompat.Builder(this, ensureChannel())
             .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle(getString(R.string.ringing_notification_title))
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -265,6 +310,10 @@ class RingingService : Service() {
             .setLocalOnly(true)
             .setShowWhen(false)
             .build()
+
+    // 鳴動中の通知を前面サービスとして出し、同じ回が重ねて届いたときに出し直せるよう覚えておく
+    private fun startForegroundWith(notification: Notification) {
+        foregroundNotification = notification
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
@@ -273,12 +322,27 @@ class RingingService : Service() {
         )
     }
 
-    private fun startForegroundNotification(schedule: AlarmSchedule) {
-        val fullScreenIntent = RingingActivity.fullScreenPendingIntent(this, currentAlarmId, currentTriggerAtMillis, currentIsWakeCheck)
-        val builder = NotificationCompat.Builder(this, ensureChannel())
+    /**
+     * 鳴動中に出す通知。純正の時計アプリと同じく、タイトルにアラームの名前、本文に鳴っている時刻を出し、
+     * 展開すると停止を押せるようにする。scheduleを読めなかったときは、既定のタイトルと時刻だけを出す。
+     * 問題を出す回では、通知から止めるとミッションを飛ばせてしまうため、操作ボタンを「鳴動画面を開く」に替える。
+     */
+    private fun startForegroundNotification(
+        occurrence: RingingOccurrence,
+        schedule: AlarmSchedule?,
+        requiresChallenge: Boolean,
+    ) {
+        val fullScreenIntent = RingingActivity.fullScreenPendingIntent(this, occurrence)
+        val at = occurrence.occurrenceAt()
+        val text = if (schedule != null) {
+            alarmNotificationText(this, schedule, at, R.string.ringing_notification_text_with_remaining)
+        } else {
+            at.format(alarmNotificationTimeFormatter())
+        }
+        val notification = NotificationCompat.Builder(this, ensureChannel())
             .setSmallIcon(R.drawable.ic_stat_alarm)
-            .setContentTitle(schedule.label.ifBlank { getString(R.string.ringing_notification_title) })
-            .setContentText(ringingText(schedule))
+            .setContentTitle(schedule?.label?.takeIf { it.isNotBlank() } ?: getString(R.string.ringing_notification_title))
+            .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -289,25 +353,15 @@ class RingingService : Service() {
             .setShowWhen(false)
             .setFullScreenIntent(fullScreenIntent, true)
             .setContentIntent(fullScreenIntent)
-
-        builder.addAction(0, getString(R.string.ringing_stop), servicePendingIntent(REQUEST_STOP, stopIntent(this)))
-
-        val notification = builder.build()
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-        )
-    }
-
-    // 通知の本文。「7:05（日）・あと24回」のように、鳴っている時刻とタームの残り回数を並べる。
-    // 単発に退化しているアラーム（残り0回）では回数を出さず、純正と同じく時刻だけにする
-    private fun ringingText(schedule: AlarmSchedule): String {
-        val at = occurrenceAt()
-        val time = at.format(ringingTimeFormatter())
-        val remaining = remainingOccurrenceCount(schedule, at)
-        return if (remaining > 0) getString(R.string.ringing_notification_text_with_remaining, time, remaining) else time
+            .apply {
+                if (requiresChallenge) {
+                    addAction(0, getString(R.string.ringing_open_screen), fullScreenIntent)
+                } else {
+                    addAction(0, getString(R.string.ringing_stop), servicePendingIntent(REQUEST_STOP, stopIntent(this@RingingService)))
+                }
+            }
+            .build()
+        startForegroundWith(notification)
     }
 
     // 通知の操作ボタンから、このサービス自身へIntentを送り返すためのPendingIntent。
@@ -319,7 +373,7 @@ class RingingService : Service() {
     // チャンネル自体の音源はnullにする（docs/SPEC.md「チャンネル側では音を鳴らさない」）
     private fun ensureChannel(): String = NotificationChannels.ensure(
         this,
-        CHANNEL_ID,
+        RINGING_CHANNEL_ID,
         R.string.ringing_channel_name,
         NotificationManager.IMPORTANCE_HIGH,
     )
@@ -330,14 +384,15 @@ class RingingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        timeoutJob?.cancel()
-        mediaPlayer?.let { player -> runCatching { player.stop() }; player.release() }
-        vibrator?.cancel()
+        startupJob?.cancel()
+        releaseRingingResources()
+        // サービスが無くなったら鳴っている回も無い。消さないと、アプリの入口が鳴っていない回の鳴動画面を開く
+        tracker.reset()
         scope.cancel()
     }
 
     companion object {
-        private const val CHANNEL_ID = "ringing"
+        private const val TAG = "RingingService"
         private const val NOTIFICATION_ID = 1001
 
         // 通知の操作ボタンごとに割り当てるrequestCode
@@ -347,19 +402,63 @@ class RingingService : Service() {
         // 自アプリ内でのみ送受信する（受け取り側はRECEIVER_NOT_EXPORTEDで登録する）
         const val ACTION_RINGING_FINISHED = "com.marutyan.termalarm.alarm.action.RINGING_FINISHED"
 
-        // 通知の本文に出す鳴動時刻の書式。純正の「3:45 (日)」に合わせ、時刻と曜日を1行で示す。
-        // 時刻の部分は端末の「24時間表示」設定に従う
-        private fun ringingTimeFormatter(): DateTimeFormatter =
-            DateTimeFormatter.ofPattern(clockTimePattern() + "（E）", Locale.getDefault())
-
         const val ACTION_STOP = "com.marutyan.termalarm.alarm.action.STOP"
         const val EXTRA_STOP_METHOD = "com.marutyan.termalarm.alarm.extra.STOP_METHOD"
 
+        // 鳴動の状態の置き場所。サービスより長く生きるため、サービスが破棄されるときに[RingingSessionTracker.reset]で空にする
+        private val ringingState = MutableStateFlow<RingingStatus?>(null)
+
+        /**
+         * いま鳴っている回と、止めるのに問題の正解が要るか。鳴っていなければnull。同じプロセスの中から読む。
+         * 通知が届かない端末でも鳴動画面へ入れるよう、アプリの入口がこれを見て鳴動画面を開く。
+         */
+        val currentRinging: StateFlow<RingingStatus?> = ringingState.asStateFlow()
+
+        // 停止要求に載った停止方法を読む。載っていない、または知らない名前ならnull(問題を解かずに止めた扱い)にする
+        private fun stopMethodFrom(intent: Intent): StopMethod? =
+            intent.getStringExtra(EXTRA_STOP_METHOD)?.let { name -> StopMethod.entries.firstOrNull { it.name == name } }
+
+        /**
+         * 指定のタームが鳴っていれば、その回を止める。別のタームが鳴っている、または何も鳴っていなければ何もしない。
+         * タームの終了を確かめたときに、そのタームの鳴動を止めるために用いる。
+         * stopMethodは止めた経路を表す。ミッションに正解して終了したならCHALLENGE、問題を出さないタームならTAPを渡す。
+         * 問題を出す回は、CHALLENGEのときだけ止まる。
+         */
+        fun stopTermIfRinging(context: Context, alarmId: Long, stopMethod: StopMethod) {
+            // 鳴っていないのにサービスを起こすと、起動してすぐ畳むだけの無駄な往復になる
+            if (currentRinging.value?.occurrence?.alarmId != alarmId) return
+            context.startService(stopIntent(context, stopMethod).putExtra(EXTRA_ALARM_ID, alarmId))
+        }
+
+        /**
+         * 鳴動画面で止めるときのIntentを生成する。画面に出している回を載せ、サービスはその回が鳴っているときだけ止める。
+         * 正解した直後に別の回へ切り替わっていたとき、切り替わった後の回をミッションなしで止めないため。
+         */
+        fun stopOccurrenceIntent(context: Context, occurrence: RingingOccurrence, stopMethod: StopMethod): Intent =
+            stopIntent(context, stopMethod)
+                .putExtra(EXTRA_ALARM_ID, occurrence.alarmId)
+                .putExtra(EXTRA_TRIGGER_AT_MILLIS, occurrence.triggerAtMillis)
+
+        /**
+         * 鳴動の予約や鳴動画面のIntentから、どの回かを読み取る。alarmIdが無ければnullを返す。
+         * 鳴動時刻が無いときは、受け取った時刻を鳴動時刻とみなす。
+         */
+        fun occurrenceFrom(intent: Intent?): RingingOccurrence? {
+            val id = intent?.getLongExtra(EXTRA_ALARM_ID, -1L) ?: return null
+            if (id == -1L) return null
+            return RingingOccurrence(
+                alarmId = id,
+                triggerAtMillis = intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, System.currentTimeMillis()),
+                isWakeCheck = intent.getBooleanExtra(EXTRA_IS_WAKE_CHECK, false),
+            )
+        }
+
         /**
          * 鳴動停止用のIntentを生成する。
-         * 停止方法(CHALLENGE / TAP / AUTO_SILENCED)を指定してサービスへ渡すために用いる。
+         * 停止方法(CHALLENGE / TAP)を指定してサービスへ渡すために用いる。指定しなければTAPとして記録する。
+         * 問題を出す回は、CHALLENGEを指定したときだけ止まる。
          */
-        fun stopIntent(context: Context, stopMethod: com.marutyan.termalarm.domain.StopMethod? = null): Intent =
+        fun stopIntent(context: Context, stopMethod: StopMethod? = null): Intent =
             Intent(context, RingingService::class.java).apply {
                 action = ACTION_STOP
                 if (stopMethod != null) {
@@ -369,3 +468,21 @@ class RingingService : Service() {
     }
 }
 
+/**
+ * 鳴動中の通知を出すチャンネルのID。権限の案内で、このチャンネルが切られていないかを確かめるためにも使う。
+ * 一度作ったチャンネルは重要度を変えられないため、値を変えると利用者の設定が引き継がれない。変えないこと。
+ */
+internal const val RINGING_CHANNEL_ID = "ringing"
+
+/**
+ * 鳴動の通知チャンネルが使える状態かを返す。まだ作っていない(最初の鳴動で既定の重要度で作られる)ならtrue、
+ * 利用者が通知設定でオフにしている(重要度がNONE)ならfalse。
+ * オフだと全画面通知が出ず、ロック画面に鳴動画面が出ないため、権限の案内で知らせるために用いる。
+ * アプリ全体の通知の許可はここでは見ない。
+ */
+fun isRingingChannelUsable(context: Context): Boolean {
+    val channel = context.getSystemService(NotificationManager::class.java)
+        ?.getNotificationChannel(RINGING_CHANNEL_ID)
+        ?: return true
+    return channel.importance != NotificationManager.IMPORTANCE_NONE
+}

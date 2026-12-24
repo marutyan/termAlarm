@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!--
+        ウィジェットの時刻を描くTextClock（layout/widget_time_clock_*.xml）に共通の属性。
+        RemoteViewsからは書体や太さを実行時に変えられないため、書体と太さの組み合わせごとにレイアウトを分けているが、
+        書式と1行に収める設定はどれも同じなので、ここへまとめる。
+
+        書式は24時間・先頭ゼロなしで、文字列リソースwidget_time_clock_formatを使う。
+        次の鳴動の時刻もKotlin側で同じ文字列リソースから作るため、時刻の表記はこの1か所で決まる。
+    -->
+    <style name="Widget.TermAlarm.TimeClock" parent="">
+        <item name="android:format12Hour">@string/widget_time_clock_format</item>
+        <item name="android:format24Hour">@string/widget_time_clock_format</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <!--
+        標準の太さ（400）。
+        API 28未満（minSdk 26/27）ではtextFontWeightが効かないが、標準の太さなので見え方は変わらない。
+        無視されるだけで害が無いため、tools:targetApiでlintに意図したものだと伝える（太字も同じ）。
+    -->
+    <style name="Widget.TermAlarm.TimeClock.Regular">
+        <item name="android:textFontWeight" tools:targetApi="28">400</item>
+    </style>
+
+    <!--
+        太字（700）。
+        API 28未満ではtextFontWeightが効かないため、textStyleのboldを併記して太字にする。
+        API 28以上ではtextFontWeightが指定されているとtextStyleのboldは無視されるため、textFontWeightも700にする。
+    -->
+    <style name="Widget.TermAlarm.TimeClock.Bold">
+        <item name="android:textFontWeight" tools:targetApi="28">700</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>

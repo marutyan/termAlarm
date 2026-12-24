@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,7 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,14 +49,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.emptyPreferences
@@ -64,7 +64,6 @@ import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.lifecycle.lifecycleScope
 import com.marutyan.termalarm.R
-import com.marutyan.termalarm.ui.theme.BlackSurface
 import com.marutyan.termalarm.ui.theme.NavyOutline
 import com.marutyan.termalarm.ui.theme.NavyPrimary
 import com.marutyan.termalarm.ui.theme.NavySubtleText
@@ -118,16 +117,28 @@ class WidgetConfigActivity : ComponentActivity() {
         fontStyle: WidgetFontStyle,
         fontWeight: WidgetFontWeight,
     ) {
+        val context = this@WidgetConfigActivity
         lifecycleScope.launch {
-            val glanceId = GlanceAppWidgetManager(this@WidgetConfigActivity).getGlanceIdBy(appWidgetId)
-            updateAppWidgetState(this@WidgetConfigActivity, glanceId) { prefs ->
-                prefs[WIDGET_BACKGROUND_STYLE_KEY] = backgroundStyle.name
-                prefs[WIDGET_TIME_COLOR_KEY] = timeColor.name
-                prefs[WIDGET_FONT_STYLE_KEY] = fontStyle.name
-                prefs[WIDGET_FONT_WEIGHT_KEY] = fontWeight.name
+            // ウィジェットが既に消されていると、getGlanceIdByはIllegalArgumentExceptionを投げる。
+            // 保存できなければ、onCreateで入れた取り消しの結果のまま閉じる
+            val saved = runLoggingFailure("ウィジェットの設定の保存") {
+                val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
+                updateAppWidgetState(context, glanceId) { prefs ->
+                    prefs[WIDGET_BACKGROUND_STYLE_KEY] = backgroundStyle.name
+                    prefs[WIDGET_TIME_COLOR_KEY] = timeColor.name
+                    prefs[WIDGET_FONT_STYLE_KEY] = fontStyle.name
+                    prefs[WIDGET_FONT_WEIGHT_KEY] = fontWeight.name
+                }
+                glanceId
             }
-            TermAlarmWidget().update(this@WidgetConfigActivity, glanceId)
-            WidgetUpdateScheduler.scheduleNextRefresh(this@WidgetConfigActivity)
+            if (saved == null) {
+                finish()
+                return@launch
+            }
+            // 保存は済んでいるため、描き直しや予約に失敗しても決定の結果は返す
+            WidgetRefreshSignal.notifyRefresh()
+            runLoggingFailure("ウィジェットの描き直し") { TermAlarmWidget().update(context, saved) }
+            runLoggingFailure("次の描き直しの予約") { WidgetUpdateScheduler.scheduleNextRefresh(context) }
             setResult(Activity.RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
             finish()
         }
@@ -152,13 +163,11 @@ private data class InitialWidgetConfig(
  * Glanceの状態管理機構からPreferencesを取得して各設定項目へ変換し、失敗時は既定値へと安全にフォールバックする役割を持つ。
  */
 private suspend fun loadWidgetConfig(context: Context, appWidgetId: Int): InitialWidgetConfig {
-    val prefs = try {
+    // 読み取りに失敗した場合は記録を残し、空のPreferencesから既定値を導出して初期化を続ける
+    val prefs = runLoggingFailure("ウィジェットの設定の読み取り") {
         val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
         getAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId)
-    } catch (e: Exception) {
-        // 設定の読み取りに失敗した場合は空のPreferencesから既定値を導出し、既定値の設定で初期化を続行する
-        emptyPreferences()
-    }
+    } ?: emptyPreferences()
     return InitialWidgetConfig(
         backgroundStyle = widgetBackgroundStyle(prefs),
         timeColor = widgetTimeColor(prefs),
@@ -218,10 +227,12 @@ private fun ColumnScope.ConfigContent(
         WidgetFontWeight,
     ) -> Unit,
 ) {
-    var backgroundStyle by remember { mutableStateOf(initialConfig.backgroundStyle) }
-    var timeColor by remember { mutableStateOf(initialConfig.timeColor) }
-    var fontStyle by remember { mutableStateOf(initialConfig.fontStyle) }
-    var fontWeight by remember { mutableStateOf(initialConfig.fontWeight) }
+    // 画面の回転などで作り直されても選んだ内容が戻らないよう、保存できる状態にする
+    var backgroundStyle by rememberSaveable { mutableStateOf(initialConfig.backgroundStyle) }
+    var timeColor by rememberSaveable { mutableStateOf(initialConfig.timeColor) }
+    var fontStyle by rememberSaveable { mutableStateOf(initialConfig.fontStyle) }
+    var fontWeight by rememberSaveable { mutableStateOf(initialConfig.fontWeight) }
+    val context = LocalContext.current
 
     // 画面が縦に狭いときでも決定ボタンへ届くよう、選ぶところだけを送れるようにする
     Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -254,17 +265,19 @@ private fun ColumnScope.ConfigContent(
         // 時刻の色の丸3つ（白 / 黒 / システム）
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             ColorChoice(
-                color = Color.White,
+                color = WidgetTimeColor.WHITE.color(context),
                 contentDescription = stringResource(R.string.widget_config_time_color_white),
                 selected = timeColor == WidgetTimeColor.WHITE,
             ) { timeColor = WidgetTimeColor.WHITE }
             ColorChoice(
-                color = Color.Black,
+                color = WidgetTimeColor.BLACK.color(context),
                 contentDescription = stringResource(R.string.widget_config_time_color_black),
                 selected = timeColor == WidgetTimeColor.BLACK,
             ) { timeColor = WidgetTimeColor.BLACK }
+            // 端末の色はAndroid 12以降にしか無いため、それより前の版では選ばせない
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                DynamicColorChoice(
+                ColorChoice(
+                    color = WidgetTimeColor.SYSTEM.color(context),
                     contentDescription = stringResource(R.string.widget_config_time_color_system),
                     selected = timeColor == WidgetTimeColor.SYSTEM,
                 ) { timeColor = WidgetTimeColor.SYSTEM }
@@ -315,10 +328,11 @@ private fun ColumnScope.ConfigContent(
     }
 
     Spacer(Modifier.height(16.dp))
+    // 高さは最低52dpにとどめ、大きい文字のときは文字に合わせて伸ばす。固定すると文字の上下が切れる
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 52.dp)
             .background(NavyPrimary, RoundedCornerShape(26.dp))
             .clickable {
                 onDecide(
@@ -349,21 +363,9 @@ private fun WidgetPreview(
     fontStyle: WidgetFontStyle,
     fontWeight: WidgetFontWeight,
 ) {
-    val family = when (fontStyle) {
-        WidgetFontStyle.STANDARD -> FontFamily.SansSerif
-        WidgetFontStyle.MONOSPACE -> FontFamily.Monospace
-        WidgetFontStyle.SERIF -> FontFamily.Serif
-    }
-    val timeWeight = when (fontWeight) {
-        WidgetFontWeight.NORMAL -> FontWeight.Normal
-        WidgetFontWeight.MEDIUM -> FontWeight.Medium
-        WidgetFontWeight.BOLD -> FontWeight.Bold
-    }
-    val secondaryWeight = when (secondaryFontWeight(fontWeight)) {
-        WidgetFontWeight.NORMAL -> FontWeight.Normal
-        WidgetFontWeight.MEDIUM -> FontWeight.Medium
-        WidgetFontWeight.BOLD -> FontWeight.Bold
-    }
+    val family = fontStyle.composeFamily
+    val timeWeight = fontWeight.composeWeight
+    val secondaryWeight = secondaryFontWeight(fontWeight).composeWeight
     val timeFontSize = 40.sp
     val secondaryFontSize = secondaryFontSizeSp(timeFontSize.value).sp
     val iconSize = nextRingIconSizeDp(secondaryFontSize.value).dp
@@ -374,21 +376,8 @@ private fun WidgetPreview(
         offset = Offset(shadowOffsetPx, shadowOffsetPx),
         blurRadius = 0f,
     )
-    val timeTextColor = when (timeColor) {
-        WidgetTimeColor.WHITE -> Color.White
-        WidgetTimeColor.BLACK -> Color.Black
-        WidgetTimeColor.SYSTEM -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                colorResource(android.R.color.system_accent1_100)
-            } else {
-                Color.White
-            }
-        }
-    }
-    val backgroundColor = when (backgroundStyle) {
-        WidgetBackgroundStyle.TRANSPARENT -> Color.Transparent
-        WidgetBackgroundStyle.FILLED -> BlackSurface
-    }
+    val timeTextColor = timeColor.color(LocalContext.current)
+    val backgroundColor = backgroundStyle.color
     val borderColor = when (backgroundStyle) {
         WidgetBackgroundStyle.TRANSPARENT -> NavyOutline
         WidgetBackgroundStyle.FILLED -> Color.Transparent
@@ -480,48 +469,27 @@ private fun ColorChoice(
             .size(48.dp)
             .background(color, CircleShape)
             .border(if (selected) 3.dp else 1.dp, if (selected) NavyPrimary else NavyOutline, CircleShape)
-            .clickable(onClick = onClick)
+            // 選ばれているかを読み上げに伝えるため、選択の状態を持つラジオボタンとして扱う
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .then(semanticsModifier),
     )
 }
 
 /**
- * 端末の色（ダイナミックカラー）を表す選択肢の丸。
- * Android 12以降でのみ表示し、純正時計ウィジェットと同じ明るいトーン（system_accent1_100）の単色で表示して選ぶときの誤解を防ぐために用いる。
- * システムカラーを時刻の色として選ばせるための選択肢を提供する役割を持つ。
- */
-@Composable
-private fun DynamicColorChoice(
-    contentDescription: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val color = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        colorResource(android.R.color.system_accent1_100)
-    } else {
-        Color.White
-    }
-    ColorChoice(
-        color = color,
-        contentDescription = contentDescription,
-        selected = selected,
-        onClick = onClick,
-    )
-}
-
-/**
  * 背景、書体、太さの選択肢ボタン。
- * タップ可能な領域（高さ48dp）を確保し、選択状態を色と枠線で表すために用いる。
+ * タップ可能な領域（高さ48dp以上）を確保し、選択状態を色と枠線で表すために用いる。
+ * 選ばれているかを読み上げに伝えるため、選択の状態を持つラジオボタンとして扱う。
  * 複数の選択肢から1つを選ばせるボタングループの各要素を表示する役割を持つ。
  */
 @Composable
 private fun ChoiceButton(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .height(48.dp)
+            // 大きい文字のときは文字に合わせて伸ばす。固定すると文字の上下が切れる
+            .heightIn(min = 48.dp)
             .background(if (selected) NavySurfaceContainer else NavySurface, RoundedCornerShape(12.dp))
             .border(1.dp, if (selected) NavyPrimary else NavyOutline, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(text = text, color = if (selected) NavyPrimary else NavySubtleText, fontSize = 14.sp)

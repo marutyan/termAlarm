@@ -1,93 +1,76 @@
 # TermAlarm
 
-TermAlarm は、時刻の範囲と間隔を決めて、その間くり返しアラームを鳴らすことで二度寝を防ぐAndroidアプリです。
+時刻の範囲と間隔を決めて、その間くり返し鳴らすAndroidのアラームアプリです。朝に弱い人の二度寝を防ぎます。
+たとえば「7:00から9:00まで5分ごと」と決めると、その間に25回鳴ります。
+
+現在はGoogle Playへの公開を準備しています。Android 8.0（APIレベル26）以上で動きます。
 
 ## 主な機能
 
-- **ターム**: 開始時刻・終了時刻・間隔を指定し、その時間範囲でくり返しアラームを鳴らします。
-- **ミッション**: アラームを止めるときに小さな課題を出します。計算、順にタップ、書き写し、端末を振る、図形を数える、色と文字、鏡文字、光った順を再現、神経衰弱、歩く の10種類があります。出題のタイミングは「ターム終了時のみ」または「鳴動のたびに毎回」から選べます。
-- **記録**: 何回目で起きたか、開始から何分かかったかを起床記録として残します。
-- **タイマー、ストップウォッチ**: タイマー機能およびストップウォッチ機能を備えています。
-- **ホーム画面のウィジェット**: 次のアラーム情報などをホーム画面で確認できるウィジェットを提供します。
+- **ターム**: 開始時刻、終了時刻、間隔、曜日を決めてくり返し鳴らします。終わりに近づくほど間隔を短くすることもできます。
+- **ミッション**: アラームを止めるときに、計算や神経衰弱などの課題を出します。毎回出すか、最後の1回だけ出すかを選べます。
+- **二度寝チェック**: タームが終わった後に、もう一度だけ鳴らします。
+- **記録**: 何回目で起きたか、開始から何分かかったかを残します。
+- **ほかの機能**: 1回だけ鳴るアラーム、タイマー、ストップウォッチ、ホーム画面の時計ウィジェットがあります。
 
-## 動作環境
+インターネットへの接続権限を持たず、利用者の情報を集めません。設定などのデータは、Androidの標準機能で利用者自身のGoogleドライブへバックアップされます。
 
-- Android 8.0（API レベル 26）以上
+## セットアップ
 
-## ビルド方法
+JDK 17以上とAndroid SDKが必要です。Android Studioを入れると両方がそろいます。
+コマンドラインで使うときは、`JAVA_HOME`と`ANDROID_HOME`にそれぞれの場所を設定してください。
 
-### 必要なもの
-
-- JDK 17 以上
-- Android Studio または Android SDK
-
-### デバッグビルド
+デバッグ版をビルドし、接続した端末へ入れます。
 
 ```sh
-./gradlew :app:assembleDebug
+./gradlew installDebug
 ```
 
-### リリースビルド
+リリース版は署名鍵を用意してから`./scripts/release.sh`で作ります。手順は[docs/RELEASE.md](docs/RELEASE.md)にあります。
 
-リリースビルドを行うには、プロジェクトのルートディレクトリに `keystore.properties` が必要です。
+## 開発と検証
 
-書式:
-
-```properties
-storeFile=/path/to/your/keystore.jks
-storePassword=your_store_password
-keyAlias=your_key_alias
-keyPassword=your_key_password
-```
-
-雛形は `keystore.properties.example` を参照してください。
-このファイルには署名鍵のパスワードなどの機密情報が含まれるため、リポジトリには含めないでください。
-
-ビルドコマンド:
+変更したら、単体テスト、lint、計測テストのコンパイルをまとめて実行します。端末は要りません。
 
 ```sh
-./gradlew :app:assembleRelease
+./gradlew testDebugUnitTest lintDebug compileDebugAndroidTestKotlin
 ```
 
-## テストの実行
-
-### 単体テスト
+画面とデータベースの移行を確かめる計測テストは、端末かエミュレータを接続して実行します。
 
 ```sh
-./gradlew :app:testDebugUnitTest
+./gradlew connectedDebugAndroidTest
 ```
 
-### 計測テスト
+実際に鳴るかどうかなど、手で確かめる項目は[docs/DEVICE_TEST.md](docs/DEVICE_TEST.md)にあります。
 
-Android 端末（実機またはエミュレータ）を接続した状態で実行します。
+## フォルダ構成
 
-```sh
-./gradlew :app:connectedDebugAndroidTest
+```
+app/src/main/java/com/marutyan/termalarm/
+  domain/        鳴動時刻、残り時間、ミッションなどの計算。Androidに依存しない
+  data/          データベース（Room）の保存と読み出し
+  alarm/         アラームの予約、鳴動サービス、鳴動画面
+  timer/         タイマーの予約、通知、鳴動
+  stopwatch/     ストップウォッチの通知と復元
+  notification/  通知チャンネルなど、通知で共通に使う処理
+  ui/            Jetpack Composeの画面
+  widget/        ホーム画面の時計ウィジェット
+app/src/test/         単体テスト
+app/src/androidTest/  計測テスト
+app/schemas/          データベースのスキーマの記録。移行を書くときに比べる
+design/               画面のモック
+docs/                 仕様と手順
+scripts/              リリース用のスクリプト
 ```
 
-## ディレクトリ構成
+## 文書
 
-`app/src/main/java/com/marutyan/termalarm` 以下の主要ディレクトリの構成です。
-
-- `alarm`: アラームのスケジューリング、レシーバー、鳴動画面およびサービスなどのアラーム中核処理
-- `data`: Room データベース、エンティティ、DAO、およびリポジトリの実装
-- `domain`: アラーム計算、タイマー計算、ミッション（ミニゲーム）のロジック、ドメインモデル
-- `notification`: 通知チャンネルの作成や非同期レシーバーなどの通知共通処理
-- `stopwatch`: ストップウォッチのフォアグラウンドサービス、通知、レシーバー
-- `timer`: タイマーのフォアグラウンドサービス、通知、スケジューラー
-- `ui`: Jetpack Compose による画面表示、UI コンポーネント、テーマ、ナビゲーション
-- `widget`: Glance を使用したホーム画面ウィジェット、ウィジェット設定画面および更新処理
-
-## プライバシー
-
-TermAlarm は、利用者の個人情報や利用状況を一切収集しません。インターネットへの接続権限（`INTERNET`）を持たず、アプリ自身が外部と通信することもありません。
-なお、アラームの設定などの端末内のデータは、Android の標準機能により利用者自身の Google ドライブへバックアップされます。詳細は [docs/PRIVACY.md](docs/PRIVACY.md) を参照してください。
+- [docs/SPEC.md](docs/SPEC.md): 仕様と、そう決めた理由
+- [docs/RELEASE.md](docs/RELEASE.md): Google Playへ出す手順
+- [docs/DEVICE_TEST.md](docs/DEVICE_TEST.md): 実機での確認項目と結果
+- [docs/PRIVACY.md](docs/PRIVACY.md): プライバシーポリシー
 
 ## ライセンス
 
-GNU General Public License version 3 (GPL-3.0) のもとで公開されています。
-詳細は [LICENSE](LICENSE) を参照してください。
-
-## 作者
-
-marutyan
+[GNU General Public License version 3](LICENSE)で公開しています。

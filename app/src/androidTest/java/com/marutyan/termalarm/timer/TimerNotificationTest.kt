@@ -20,10 +20,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * タイマーの通知が、サービスを常駐させずに出て、状態に合わせて消えることを守る。
+ * タイマーの通知が状態に合わせて出て消えることと、通知のボタンの操作の結果を守る。
  *
- * 動作中にフォアグラウンドサービスを持たせる作りをやめたため（純正も同じ作り）、
- * 通知が出ないまま気付かれない不具合が起きうる。ここで最低限の保証を置く。
+ * 通知はサービスからも画面の操作からも出し直すため、通知が出ないまま気付かれない不具合が起きうる。
+ * ここで最低限の保証を置く。
  */
 @RunWith(AndroidJUnit4::class)
 class TimerNotificationTest {
@@ -113,11 +113,27 @@ class TimerNotificationTest {
     }
 
     @Test
-    fun 通知の停止でタイマーが消える() = runBlocking {
-        val id = repository.add(runningTimer("消える", 600_000L))
+    fun 通知の停止で設定した長さへ戻り一覧に残る() = runBlocking {
+        val id = repository.add(runningTimer("戻る", 600_000L))
         TimerActions.stop(context, id)
 
-        assertNull("停止するとタイマー自体が消えること", repository.getById(id))
+        // 消すのは「×」の役目。停止では消えない(純正の時計アプリと同じ)
+        val stopped = repository.getById(id)
+        assertNotNull("停止してもタイマーは一覧に残ること", stopped)
+        assertEquals(TimerRunState.PAUSED, stopped!!.runState)
+        assertEquals("設定した長さへ戻ること", 600_000L, stopped.remainingMillisAtAnchor)
+    }
+
+    @Test
+    fun 通知の延長の後に停止すると延長前の長さへ戻る() = runBlocking {
+        val id = repository.add(runningTimer("延長", 600_000L))
+        TimerActions.extendOneMinute(context, id)
+        assertEquals("延長で設定時間が1分増えること", 660_000L, repository.getById(id)?.totalMillis)
+
+        TimerActions.stop(context, id)
+        val stopped = repository.getById(id)!!
+        assertEquals("停止すると延長前の10分へ戻ること", 600_000L, stopped.totalMillis)
+        assertEquals(600_000L, stopped.remainingMillisAtAnchor)
     }
 
     @Test

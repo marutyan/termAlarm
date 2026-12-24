@@ -10,11 +10,11 @@ import kotlin.math.roundToInt
 // 1日の分数。日またぎ判定・時刻計算で繰り返し使う定数
 private const val MINUTES_PER_DAY = 1440
 
-// repeatDaysが空でない場合に探索する最大日数（今日を含め最大15日分＝2週間強）。SPEC「最大14日先まで探して見つからなければnull」に対応
+// repeatDaysが空でない場合に探索する最大日数（今日を含め最大15日分＝2週間強）。どの曜日も必ず含み、1週分を飛ばしても次の週で見つかる長さにする
 private const val MAX_SEARCH_DAYS_AHEAD = 14
 
-// 深夜をまたぐセッションかどうか。endMinutesがstartMinutesより小さい場合は日をまたぐ扱いにする（SPEC「鳴動回数」節）
-private fun crossesMidnight(schedule: AlarmSchedule): Boolean = schedule.endMinutes < schedule.startMinutes
+// 深夜をまたぐセッションかどうか。endMinutesがstartMinutesより小さい場合は日をまたぐ扱いにする（docs/SPEC.md「計算規則」）
+internal fun crossesMidnight(schedule: AlarmSchedule): Boolean = schedule.endMinutes < schedule.startMinutes
 
 // セッションの長さ(分)。日をまたぐ場合は24時間分を足して計算する
 private fun sessionSpanMinutes(schedule: AlarmSchedule): Int =
@@ -76,7 +76,7 @@ fun occurrenceCount(schedule: AlarmSchedule): Int =
 /**
  * 瞬間atが属するセッションの開始日を求める。
  * 日をまたぐスケジュールで、atの時刻がstartMinutesより前（＝日をまたいだ後の時間帯）にある場合は前日が開始日になる。
- * 「今日はもう止める」でskippedSessionStartへ書き込む値や、残り鳴動回数の計算に使う（docs/SPEC.md「用語」）。
+ * 「タームを終了」でskippedSessionStartへ書き込む値や、残り鳴動回数の計算に使う（docs/SPEC.md「計算規則」）。
  */
 fun sessionStartDate(schedule: AlarmSchedule, at: ZonedDateTime): LocalDate {
     val minuteOfDay = at.hour * 60 + at.minute
@@ -121,6 +121,19 @@ fun nextTrigger(schedule: AlarmSchedule, now: ZonedDateTime): ZonedDateTime? {
     return null
 }
 
+/** 次に鳴るタームと、その鳴る時刻の組。ホームが時刻と一緒にタームの範囲や残り回数も出せるよう、組にして返す。 */
+data class NextRing(val schedule: AlarmSchedule, val triggerAt: ZonedDateTime)
+
+/**
+ * 複数のタームの中から、nowより後で最も早く鳴るものを選ぶ。鳴るものが無ければnullを返す。
+ * ホームの「次の鳴動」とウィジェット（表示と描き直しの予約）が同じタームを指すよう、選び方をここ1か所に置く。
+ * 同じ時刻に鳴るタームが複数あれば、並び順で先のものを選ぶ。
+ */
+fun nextRing(schedules: List<AlarmSchedule>, now: ZonedDateTime): NextRing? =
+    schedules
+        .mapNotNull { schedule -> nextTrigger(schedule, now)?.let { NextRing(schedule, it) } }
+        .minByOrNull { it.triggerAt.toInstant() }
+
 /**
  * 曜日を指定していないターム（一回きり）の、そのぶんが鳴り終わったかを返す。
  *
@@ -137,10 +150,94 @@ fun isOneShotSessionFinished(schedule: AlarmSchedule, now: ZonedDateTime): Boole
 }
 
 /**
+ * 鳴り始めた回の次に予約する1回を返す。
+ * 基準は「今」と「発火した回の予定時刻」の遅い方にする。端末の時計が少し戻ると「今」が
+ * 予定時刻より前になり、[nextTrigger]が鳴っている回そのものを返して同じ回を二重に予約してしまうため。
+ */
+fun nextTriggerAfterFiring(schedule: AlarmSchedule, firedAt: ZonedDateTime, now: ZonedDateTime): ZonedDateTime? {
+    val base = if (firedAt.isAfter(now)) firedAt else now
+    return nextTrigger(schedule, base)
+}
+
+/**
+ * 「タームを終了」を当てた後のタームを返す。保存はしない。
+ * atが属するセッションを飛ばす印を付け、曜日を指定していないタームでもう鳴る回が無ければオフにする。
+ * どの画面から終了させても、またテスト用の差し替えでも同じ規則を通すため、ここだけで決める
+ * （docs/SPEC.md「『タームを終了』」）。
+ * どのセッションを終えるかはat（鳴っている回や画面を開いた時刻）で、まだ鳴る回が残っているかはnowで判定する。
+ */
+fun scheduleAfterSessionEnd(schedule: AlarmSchedule, at: ZonedDateTime, now: ZonedDateTime): AlarmSchedule {
+    val skipped = schedule.copy(skippedSessionStart = sessionStartDate(schedule, at))
+    return if (isOneShotSessionFinished(skipped, now)) skipped.copy(enabled = false) else skipped
+}
+
+/**
+ * 曜日を指定していないターム（一回きり）が範囲の途中なら、進行中のセッションを飛ばして翌日から鳴らす。
+ *
+ * 一回きりのタームは、そのセッションが鳴り終わると自分でオフになる。範囲の途中で作ったりオンにしたりして
+ * その日の残りの回から鳴らし始めると、数回だけ鳴って範囲の終わりでオフになり、本当に鳴らしたかった翌朝は鳴らない。
+ * そのため、nowが属するセッションの開始時刻以上・終了時刻未満なら、そのセッションをskippedSessionStartに入れる。
+ * 開始ちょうどは最初の回をもう過ぎた扱いで飛ばす（[nextTrigger]は同時刻を含めないため、その回は鳴らない）。
+ * 終了ちょうど以降は今日の回が残っていないので変えない。開始と終了が同じタームは途中が無いので変えない。
+ * 曜日を指定したタームとオフのタームは変えない。
+ */
+fun skipOngoingOneShotSession(schedule: AlarmSchedule, now: ZonedDateTime): AlarmSchedule {
+    if (!schedule.enabled || schedule.repeatDays.isNotEmpty()) return schedule
+    val sessionStart = sessionStartDate(schedule, now)
+    val startLocal = LocalDateTime.of(sessionStart, LocalTime.MIDNIGHT).plusMinutes(schedule.startMinutes.toLong())
+    val startAt = startLocal.atZone(now.zone)
+    val endAt = startLocal.plusMinutes(sessionSpanMinutes(schedule).toLong()).atZone(now.zone)
+    val ongoing = !now.isBefore(startAt) && now.isBefore(endAt)
+    return if (ongoing) schedule.copy(skippedSessionStart = sessionStart) else schedule
+}
+
+/**
+ * 保存しようとしているタームに、一回きりのタームを翌日から鳴らす規則（[skipOngoingOneShotSession]）を当てる。
+ * beforeは保存済みの内容で、新規作成ならnull。
+ * 当てるのは、新規作成・オフからオンへの切り替え・開始か終了の時刻を変えた保存・曜日の指定を外して一回きりにした保存だけにする。
+ * 曜日を外した保存は、一回きりのタームとして新しく始まるため、作ったときと同じく今日の残りの回を鳴らさない。
+ * すでにオンのタームの他の項目だけを変えた保存に当てると、鳴っている最中のタームを止めてしまう。
+ */
+fun withOneShotStartRule(before: AlarmSchedule?, edited: AlarmSchedule, now: ZonedDateTime): AlarmSchedule {
+    val startsAnew = before == null ||
+        (!before.enabled && edited.enabled) ||
+        before.startMinutes != edited.startMinutes ||
+        before.endMinutes != edited.endMinutes ||
+        (before.repeatDays.isNotEmpty() && edited.repeatDays.isEmpty())
+    return if (startsAnew) skipOngoingOneShotSession(edited, now) else edited
+}
+
+/**
+ * オフのタームをオンにしたときの内容を返す。保存はしない。
+ * 一回きりのタームが範囲の途中なら、[withOneShotStartRule]に従って翌日から鳴らす。
+ * スイッチでオンにする経路と、テスト用の差し替えとで同じ規則を通すため、ここだけで決める。
+ */
+fun scheduleWhenEnabled(before: AlarmSchedule, now: ZonedDateTime): AlarmSchedule =
+    withOneShotStartRule(before, before.copy(enabled = true), now)
+
+/**
+ * 鳴っていた回を止めたときに、一回きりのタームが鳴り終わったか（自動でオフにするか）を判定してよいかを返す。
+ *
+ * 二度寝チェックを止めたときは判定しない。範囲の外の確認であり、その前に利用者がオンへ戻していれば、
+ * ここでまたオフにしてしまう。
+ * 止めた回のセッションが飛ばす印の付いたセッション（skippedSessionStart）と同じときも判定しない。
+ * 「タームを終了」ならすでにオフにしてある。範囲の途中でオンにした・時刻を変えたことで今日を飛ばした場合は、
+ * 翌日のぶんが残っているのに「次の回が別のセッション」と判定され、オフになって翌日も鳴らなくなる。
+ */
+fun shouldCheckOneShotFinishedOnStop(
+    schedule: AlarmSchedule,
+    occurrenceAt: ZonedDateTime,
+    isWakeCheck: Boolean,
+): Boolean {
+    if (isWakeCheck) return false
+    return schedule.skippedSessionStart != sessionStartDate(schedule, occurrenceAt)
+}
+
+/**
  * atで鳴っている回より後に残っている、そのセッション内の鳴動回数（現在鳴っている回は含めない）。
  * 例: 7:00〜9:00・5分間隔（全25回）で7:05（2回目）が鳴っている場合、7:10〜9:00の23回を返す。
- * 鳴動画面の「あと23回」表示と、「今日はもう止める」でキャンセルする対象回数に使う
- * （docs/SPEC.md「追記: 残り鳴動回数の数え方」）。atは実際の鳴動時刻と一致している前提。
+ * 鳴動画面の「あと23回」表示と、「タームを終了」で鳴らなくなる回数に使う
+ * （docs/SPEC.md「残り回数の数え方」）。atは実際の鳴動時刻と一致している前提。
  */
 fun remainingOccurrenceCount(schedule: AlarmSchedule, at: ZonedDateTime): Int {
     val sessionStart = sessionStartDate(schedule, at)
@@ -149,40 +246,6 @@ fun remainingOccurrenceCount(schedule: AlarmSchedule, at: ZonedDateTime): Int {
     val elapsedMinutes = Duration.between(sessionStartDateTime, at.toLocalDateTime()).toMinutes().toInt()
     val offsets = calculateOccurrenceOffsets(schedule)
     return offsets.count { it > elapsedMinutes }
-}
-
-/**
- * 一覧画面の「あと8時間30分」表示用に、次の鳴動までの残り時間を粒度別に分類した値。
- * 文字列化(strings.xml)はUI側の責務とし、ここでは表示に必要な数値だけを持つ。
- */
-sealed class RemainingTime {
-    /** 1分未満。端数切り捨てで0分になる場合を含み「あと1分未満」に対応する */
-    data object LessThanOneMinute : RemainingTime()
-
-    /** 1分以上60分未満。分の値だけを表示する */
-    data class Minutes(val minutes: Long) : RemainingTime()
-
-    /** 1時間以上24時間未満。時と分の組で表示する */
-    data class HoursAndMinutes(val hours: Long, val minutes: Long) : RemainingTime()
-
-    /** 24時間以上。遠い予定ほど分単位の細かさは重要でないため、日数のみ切り捨てで表示する */
-    data class Days(val days: Long) : RemainingTime()
-}
-
-/**
- * 次の鳴動(nextTrigger)までの残り時間を一覧画面表示用の粒度に変換する。
- * 無効なアラームや予定が無い場合(nextTriggerがnull)はnullを返し、一覧側は何も表示しない。
- */
-fun remainingTimeUntilNextTrigger(schedule: AlarmSchedule, now: ZonedDateTime): RemainingTime? {
-    val next = nextTrigger(schedule, now) ?: return null
-    val totalSeconds = Duration.between(now, next).seconds
-    val totalMinutes = totalSeconds / 60
-    return when {
-        totalSeconds < 60 -> RemainingTime.LessThanOneMinute
-        totalMinutes < 60 -> RemainingTime.Minutes(totalMinutes)
-        totalMinutes < 24 * 60 -> RemainingTime.HoursAndMinutes(totalMinutes / 60, totalMinutes % 60)
-        else -> RemainingTime.Days(totalMinutes / (24 * 60))
-    }
 }
 
 /**
@@ -209,7 +272,7 @@ fun scheduleSummary(schedule: AlarmSchedule): String {
 }
 
 /**
- * 「今日はもう止める」を実行する意味があるかを返す。
+ * 「タームを終了」を実行する意味があるかを返す。
  * 有効なアラームで、これから鳴る回が残っている場合だけtrue。
  *
  * 一覧画面はこの判定で導線の表示を切り替える。押しても何も起きない状態で
@@ -312,6 +375,18 @@ fun challengeQuestionCount(schedule: AlarmSchedule, occurrenceIndex: Int): Int {
 fun wakeCheckTime(schedule: AlarmSchedule, lastDismissedAt: ZonedDateTime, wakeCheckMinutes: Int): ZonedDateTime? {
     if (!schedule.wakeCheck) return null
     return lastDismissedAt.plusMinutes(wakeCheckMinutes.toLong())
+}
+
+/**
+ * 保存しておいた二度寝チェックの予約時刻（pendingWakeCheckAt、epoch milli）を、全予約の入れ直しで戻すかを返す。
+ * 二度寝チェックが有効で、時刻がまだ来ていなければ戻す。今以前なら戻さずに捨てる。再起動で電源が切れていた間に過ぎた確認を
+ * 後から鳴らすと、もう起きている利用者を驚かせるため。
+ */
+fun shouldRestoreWakeCheck(schedule: AlarmSchedule, now: ZonedDateTime): Boolean {
+    val pendingAtMillis = schedule.pendingWakeCheckAt ?: return false
+    // 予約した後に編集で二度寝チェックを切っていれば、時刻が残っていても戻さない
+    if (!schedule.wakeCheck) return false
+    return pendingAtMillis > now.toInstant().toEpochMilli()
 }
 
 /**

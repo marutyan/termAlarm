@@ -63,6 +63,22 @@ class RingingChainTest {
     }
 
     @Test
+    fun `時計が少し戻っても鳴っている回を二度予約しない`() {
+        // 7:15の回が発火した時点で、端末の時計が1秒戻って7:14:59を指している
+        val firedAt = at(7, 15)
+        val now = firedAt.minusSeconds(1)
+        // 今だけを基準にすると、鳴っている7:15そのものが次の回になってしまう
+        assertEquals(at(7, 15), nextTrigger(term(), now))
+        assertEquals(at(7, 30), nextTriggerAfterFiring(term(), firedAt, now))
+    }
+
+    @Test
+    fun `発火が遅れたときは今を基準に次の回を求める`() {
+        // 7:15の回が40秒遅れて発火した。基準は遅い方の今になり、次は7:30
+        assertEquals(at(7, 30), nextTriggerAfterFiring(term(), at(7, 15), at(7, 15).plusSeconds(40)))
+    }
+
+    @Test
     fun `切ったタームには次の回が無い`() {
         assertEquals(null, nextTrigger(term().copy(enabled = false), at(7, 0)))
     }

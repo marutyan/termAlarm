@@ -50,7 +50,7 @@
         </activity>
 
         <!--
-            純正時計アプリを置き換えるためのインテント受け口(docs/SPEC.md「純正アプリを置き換えるために必要なもの」)。
+            音声操作や他のアプリからアラームを扱うためのインテント受け口(docs/SPEC.md「外部からの受け口」)。
             画面を持たない透明なActivityとして、必要な場合だけMainActivityへ委譲する。
             Theme.Translucent.NoTitleBarを使うのは、DB書き込みを待つ非同期処理を挟むため
             Theme.NoDisplay(onResumeより前にfinish必須)が使えないから。
@@ -109,6 +109,7 @@
             ロック解除前に届くLOCKED_BOOT_COMPLETEDも受ける。データベースを端末保護ストレージ
             (device protected storage)へ置いたため、解除前でも読めて予約を戻せる。
             解除後にはBOOT_COMPLETEDも届くが、同じ内容を計算し直すだけなので重ねて受けて構わない。
+            API 31/32で正確なアラームの権限を許可し直したときにも、消えた予約を戻すために受ける。
             鳴動までの経路(AlarmTriggerReceiver / RingingService / RingingActivity)も
             directBootAware="true"にしてある。1つでも欠けると、解除前は予約が発火しても鳴らない。
         -->
@@ -123,14 +124,18 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.LOCALE_CHANGED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 
         <!-- 動作中/完了のタイマーが1件でもある間だけ生存するフォアグラウンドサービス。通知に残り時間を出し、
-             完了時にUSAGE_ALARMで鳴らす -->
+             完了時にUSAGE_ALARMで鳴らす。
+             再起動後、ロックを解除する前でも鳴らせるよう、鳴動までの経路(TimerTriggerReceiver /
+             TimerActionReceiver / このサービス / TimerRescheduleReceiver)をすべてdirectBootAware="true"にする -->
         <service
             android:name=".timer.TimerForegroundService"
             android:exported="false"
+            android:directBootAware="true"
             android:foregroundServiceType="mediaPlayback|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -140,12 +145,14 @@
         <!-- 通知のボタン(停止/+1分/一時停止)の受け口。自アプリ内のPendingIntent経由でのみ呼ばれる -->
         <receiver
             android:name=".timer.TimerActionReceiver"
-            android:exported="false" />
+            android:exported="false"
+            android:directBootAware="true" />
 
         <!-- TimerScheduler.setExactAndAllowWhileIdle()の発火先。自アプリ内のPendingIntent経由でのみ呼ばれる -->
         <receiver
             android:name=".timer.TimerTriggerReceiver"
-            android:exported="false" />
+            android:exported="false"
+            android:directBootAware="true" />
 
         <!-- 動作中の間だけ生存するフォアグラウンドサービス。通知に経過時間を出す -->
         <service
@@ -169,11 +176,14 @@
         </receiver>
 
         <!-- 端末再起動後・アプリ更新後にタイマーの残り時間と完了予約を復元する。
-             アプリを入れ替えるとAlarmManagerの予約が消え、更新しただけで鳴らなくなるため -->
+             アプリを入れ替えるとAlarmManagerの予約が消え、更新しただけで鳴らなくなるため。
+             データベースは端末保護ストレージにあるので、ロック解除前に届くLOCKED_BOOT_COMPLETEDでも復元できる -->
         <receiver
             android:name=".timer.TimerRescheduleReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:directBootAware="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>

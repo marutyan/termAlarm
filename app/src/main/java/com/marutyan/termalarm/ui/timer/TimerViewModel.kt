@@ -36,13 +36,14 @@ class TimerViewModel(private val repository: TimerRepository, context: Context) 
         viewModelScope.launch { TimerActions.start(appContext, durationMillis) }
     }
 
+    // 以下は通知のボタンと共通の操作。resetは設定した長さへ戻すことで、一覧からは消えない
     fun pause(id: Long) = run { TimerActions.pause(appContext, id) }
     fun resume(id: Long) = run { TimerActions.resume(appContext, id) }
     fun reset(id: Long) = run { TimerActions.stop(appContext, id) }
     fun extendOneMinute(id: Long) = run { TimerActions.extendOneMinute(appContext, id) }
 
-    // 削除。FINISHED(鳴動中)の「停止」ボタンも同じ操作として扱う
-    // (domain/TimerState.ktの「停止するとタイマー自体を削除する想定」)
+    // 「×」による削除。鳴動中でも同じで、一覧から消える。
+    // 鳴動中の「停止」はresetの側で、設定した長さへ戻して一覧に残す(domain/TimerState.kt)
     fun delete(id: Long) {
         // 手順をここへ書き写さない。通知の側と同じ道を通す
         viewModelScope.launch { TimerActions.delete(appContext, id) }

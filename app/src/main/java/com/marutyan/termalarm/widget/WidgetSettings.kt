@@ -1,14 +1,17 @@
 package com.marutyan.termalarm.widget
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.LocalContext
-import androidx.glance.text.FontFamily
-import androidx.glance.text.FontWeight
 import androidx.glance.unit.ColorProvider
+import androidx.compose.ui.text.font.FontFamily as ComposeFontFamily
+import androidx.compose.ui.text.font.FontWeight as ComposeFontWeight
+import androidx.glance.text.FontFamily as GlanceFontFamily
+import androidx.glance.text.FontWeight as GlanceFontWeight
 import com.marutyan.termalarm.ui.theme.BlackSurface
 
 /**
@@ -37,6 +40,23 @@ enum class WidgetTimeColor {
      * Android 12以降の端末色を活かしたパーソナライズ表示を提供する役割を持つ。
      */
     SYSTEM,
+    ;
+
+    /**
+     * この選択肢で時刻を描く色を返す。
+     * ウィジェット本体と設定画面の見本で同じ色を使うため、端末の版による分岐をここ1か所に置く。
+     * 端末の色は、Android 12以降の純正時計ウィジェットと同じ明るいトーン（system_accent1_100）を使い、
+     * それより前の版には端末の色が無いため白にする。
+     */
+    fun color(context: Context): Color = when (this) {
+        WHITE -> Color.White
+        BLACK -> Color.Black
+        SYSTEM -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Color(context.getColor(android.R.color.system_accent1_100))
+        } else {
+            Color.White
+        }
+    }
 }
 
 /**
@@ -44,20 +64,23 @@ enum class WidgetTimeColor {
  * ホーム画面の壁紙をそのまま見せるか、黒背景で文字の可読性を優先するかをユーザーが選択できるようにするために必要となる。
  * ウィジェット設定画面での背景選択項目およびウィジェット描画時の背景色適用において、背景の表示形式を決定する役割を持つ。
  */
-enum class WidgetBackgroundStyle {
+enum class WidgetBackgroundStyle(
+    /** 背景に敷く色。ウィジェット本体と設定画面の見本で同じ色を使う */
+    val color: Color,
+) {
     /**
      * 完全に透明な背景スタイル。
      * ホーム画面の壁紙デザインを邪魔せずウィジェットの情報を溶け込ませるために必要となる。
      * 透過表示を選択した際の背景描画を透明色で行う役割を持つ。
      */
-    TRANSPARENT,
+    TRANSPARENT(Color.Transparent),
 
     /**
      * 背景付きのスタイル。
      * 多様な壁紙の上でも文字のコントラストを常に担保して視認性を高めるために必要となる。
      * 既定の表示形式として暗色背景（BlackSurface）を敷いて文字を際立たせる役割を持つ。
      */
-    FILLED,
+    FILLED(BlackSurface),
 }
 
 /**
@@ -65,7 +88,8 @@ enum class WidgetBackgroundStyle {
  * Glanceウィジェット上で確実に描画可能なフォントから好みの書体を選択できるようにするために必要となる。
  * 設定画面でのフォント選択およびウィジェット描画時のテキストスタイル構築において、FontFamilyや各行の横幅比・高さ比を提供する役割を持つ。
  *
- * @property family Glanceのテキスト描画に用いるフォントファミリー。
+ * @property glanceFamily Glanceのテキスト描画（ウィジェット本体）に用いるフォントファミリー。
+ * @property composeFamily Composeのテキスト描画（設定画面の見本）に用いるフォントファミリー。glanceFamilyと同じ書体を指す。
  * @property timeWidthRatio 実機でandroid.graphics.Paint.measureTextを使って測った時刻「12:34」の文字サイズに対する横幅比。数字とコロンの送り幅を見積もり、領域内に時刻を最大化して収める役割を持つ。
  * @property dateWidthRatio 実機でandroid.graphics.Paint.measureTextを使って測った月日「12月30日(月)」の文字サイズに対する横幅比。漢字・数字・括弧を含む日付行が領域幅を超えないよう上限サイズを算出する役割を持つ。
  * @property nextRingWidthRatio 実機でandroid.graphics.Paint.measureTextを使って測った次の鳴動「12:34(水)」の文字サイズに対する横幅比（曜日を含む）。次回アラーム情報が領域幅からはみ出して途切れるのを防ぐ上限サイズを算出する役割を持つ。
@@ -78,7 +102,8 @@ enum class WidgetBackgroundStyle {
  * @property nextRingTopPaddingRatio 実機でandroid.text.StaticLayoutとPaint.getTextBoundsを使って測った次の鳴動「12:34(水)」の行上端から文字実体上端までの距離比（文字サイズ1emあたり）。実体位置に基づくpadding(top)算出に用いる役割を持つ。
  */
 enum class WidgetFontStyle(
-    val family: FontFamily,
+    val glanceFamily: GlanceFontFamily,
+    val composeFamily: ComposeFontFamily,
     val timeWidthRatio: Float,
     val dateWidthRatio: Float,
     val nextRingWidthRatio: Float,
@@ -100,7 +125,8 @@ enum class WidgetFontStyle(
      * 次の鳴動「12:34(水)」（実体高0.98、上端距離0.19、幅4.17）。
      */
     STANDARD(
-        family = FontFamily.SansSerif,
+        glanceFamily = GlanceFontFamily.SansSerif,
+        composeFamily = ComposeFontFamily.SansSerif,
         timeWidthRatio = 2.48f,
         dateWidthRatio = 5.93f,
         nextRingWidthRatio = 4.17f,
@@ -123,7 +149,8 @@ enum class WidgetFontStyle(
      * 次の鳴動「12:34(水)」（実体高0.98、上端距離0.19、幅5.20）。
      */
     MONOSPACE(
-        family = FontFamily.Monospace,
+        glanceFamily = GlanceFontFamily.Monospace,
+        composeFamily = ComposeFontFamily.Monospace,
         timeWidthRatio = 3.00f,
         dateWidthRatio = 6.60f,
         nextRingWidthRatio = 5.20f,
@@ -146,7 +173,8 @@ enum class WidgetFontStyle(
      * 次の鳴動「12:34(水)」（実体高0.94、上端距離0.20、幅4.23）。
      */
     SERIF(
-        family = FontFamily.Serif,
+        glanceFamily = GlanceFontFamily.Serif,
+        composeFamily = ComposeFontFamily.Serif,
         timeWidthRatio = 2.53f,
         dateWidthRatio = 5.94f,
         nextRingWidthRatio = 4.23f,
@@ -165,29 +193,33 @@ enum class WidgetFontStyle(
  * ウィジェットの文字にメリハリを付け、視認性や好みに応じた太さを選べるようにするために必要となる。
  * 設定画面での太さ選択およびウィジェット描画時のフォントウェイト決定において、GlanceのFontWeightを提供する役割を持つ。
  *
- * @property glanceWeight Glanceのテキスト描画に用いる文字の太さ。
+ * @property glanceWeight Glanceのテキスト描画（ウィジェット本体）に用いる文字の太さ。
+ * @property composeWeight Composeのテキスト描画（設定画面の見本）に用いる文字の太さ。glanceWeightと同じ太さを指す。
  */
-enum class WidgetFontWeight(val glanceWeight: FontWeight) {
+enum class WidgetFontWeight(
+    val glanceWeight: GlanceFontWeight,
+    val composeWeight: ComposeFontWeight,
+) {
     /**
      * 標準の太さ。
      * 最もバランスの取れた標準的な太さで日常的な読みやすさを確保するために必要となる。
      * 文字太さ設定の既定値として標準描画を提供する役割を持つ。
      */
-    NORMAL(FontWeight.Normal),
+    NORMAL(GlanceFontWeight.Normal, ComposeFontWeight.Normal),
 
     /**
      * 中間の太さ。
      * 標準では少し細く感じるが太字ほど主張させたくない場合に適切な強調を行うために必要となる。
      * 適度な視認性向上を図る中間ウェイトを提供する役割を持つ。
      */
-    MEDIUM(FontWeight.Medium),
+    MEDIUM(GlanceFontWeight.Medium, ComposeFontWeight.Medium),
 
     /**
      * 太字。
      * 離れた場所からでも一目で時刻やアラーム状況を確認できるようにするために必要となる。
      * 最も強いコントラストと強調でテキストを表示する役割を持つ。
      */
-    BOLD(FontWeight.Bold),
+    BOLD(GlanceFontWeight.Bold, ComposeFontWeight.Bold),
 }
 
 /**
@@ -270,36 +302,15 @@ fun widgetSecondaryColorProvider(): ColorProvider {
 
 /**
  * 選択された時刻色設定に対応するColorProviderを生成する関数。
- * 白・黒の固定色描画に加え、システム動的カラー選択時にAndroid 12以降の純正時計ウィジェットと同等の明るいトーン（system_accent1_100）を適用（未満は白）するために必要となる。
- * ウィジェットのメイン時刻表示部分に対して、OSバージョンと設定値に応じた最適なColorProviderを供給する役割を持つ。
+ * Glanceの色リソース版ColorProviderはライブラリ内部専用のため使えない。そのため、端末の色もここで1つの値へ解決して渡す。
  */
 @Composable
-fun widgetTimeColorProvider(timeColor: WidgetTimeColor): ColorProvider {
-    return when (timeColor) {
-        WidgetTimeColor.WHITE -> ColorProvider(Color.White)
-        WidgetTimeColor.BLACK -> ColorProvider(Color.Black)
-        WidgetTimeColor.SYSTEM -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Glanceの色リソース版ColorProviderはライブラリ内部専用のため使えない。
-                // ここで端末の色を1つの値へ解決し、通常のColorProviderへ渡す
-                val context = LocalContext.current
-                ColorProvider(Color(context.getColor(android.R.color.system_accent1_100)))
-            } else {
-                ColorProvider(Color.White)
-            }
-        }
-    }
-}
+fun widgetTimeColorProvider(timeColor: WidgetTimeColor): ColorProvider =
+    ColorProvider(timeColor.color(LocalContext.current))
 
 /**
  * 選択された背景スタイル設定に対応するColorProviderを生成する関数。
- * 透過スタイル時の完全透明色と、背景付きスタイル時のBlackSurface色を切り替えて提供するために必要となる。
- * ウィジェットのルートコンテナ背景に対して、指定されたスタイルに応じたColorProviderを供給する役割を持つ。
+ * ウィジェットのルートコンテナの背景に用いる。
  */
 @Composable
-fun widgetBackgroundProvider(style: WidgetBackgroundStyle): ColorProvider {
-    return when (style) {
-        WidgetBackgroundStyle.TRANSPARENT -> ColorProvider(Color(0x00000000))
-        WidgetBackgroundStyle.FILLED -> ColorProvider(BlackSurface)
-    }
-}
+fun widgetBackgroundProvider(style: WidgetBackgroundStyle): ColorProvider = ColorProvider(style.color)

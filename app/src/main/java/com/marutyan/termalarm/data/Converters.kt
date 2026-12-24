@@ -17,6 +17,7 @@ class Converters {
     fun fromDayOfWeekSet(days: Set<DayOfWeek>): Int =
         days.fold(0) { mask, day -> mask or (1 shl (day.value - 1)) }
 
+    // fromDayOfWeekSetで作ったビットマスクを曜日の集合へ戻す
     @TypeConverter
     fun toDayOfWeekSet(mask: Int): Set<DayOfWeek> =
         DayOfWeek.entries.filterTo(mutableSetOf()) { day -> (mask shr (day.value - 1)) and 1 == 1 }
@@ -25,6 +26,7 @@ class Converters {
     @TypeConverter
     fun fromLocalDate(date: LocalDate?): Long? = date?.toEpochDay()
 
+    // エポック日数をLocalDateへ戻す。nullは未設定のまま返す
     @TypeConverter
     fun toLocalDate(epochDay: Long?): LocalDate? = epochDay?.let(LocalDate::ofEpochDay)
 

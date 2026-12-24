@@ -29,6 +29,8 @@ data class AlarmScheduleEntity(
     val challenge: ChallengeLevel,
     val wakeCheck: Boolean = false,
     val skippedSessionStart: LocalDate?,
+    // 予約中の二度寝チェックの時刻（epoch milli）。予約が無ければnull。保存済みの行へはAlarmDao.setPendingWakeCheckだけが書き込む
+    val pendingWakeCheckAt: Long? = null,
 )
 
 // data層のEntityからdomain層のAlarmScheduleへ変換する
@@ -45,6 +47,7 @@ internal fun AlarmScheduleEntity.toDomain() = AlarmSchedule(
     challenge = challenge,
     wakeCheck = wakeCheck,
     skippedSessionStart = skippedSessionStart,
+    pendingWakeCheckAt = pendingWakeCheckAt,
 )
 
 // domain層のAlarmScheduleをRoomで保存するEntityへ変換する
@@ -61,5 +64,6 @@ internal fun AlarmSchedule.toEntity() = AlarmScheduleEntity(
     challenge = challenge,
     wakeCheck = wakeCheck,
     skippedSessionStart = skippedSessionStart,
+    pendingWakeCheckAt = pendingWakeCheckAt,
 )
 

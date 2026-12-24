@@ -161,39 +161,3 @@ val StopwatchNavIcon: ImageVector by lazy {
         strokeWidth = 1.6f,
     )
 }
-
-/**
- * 設定を表す歯車アイコン。
- * 左ナビ最下端の導線アイコンとして用いる。
- */
-val SettingsGearIcon: ImageVector by lazy {
-    buildVectorIcon(
-        name = "SettingsGear",
-        pathString = "M 8.8,12 a 3.2,3.2 0 1,0 6.4,0 a 3.2,3.2 0 1,0 -6.4,0 M 12,2.5 v 3 M 12,18.5 v 3 M 2.5,12 h 3 M 18.5,12 h 3 M 5.2,5.2 l 2.1,2.1 M 16.7,16.7 l 2.1,2.1 M 18.8,5.2 l -2.1,2.1 M 7.3,16.7 l -2.1,2.1",
-        strokeWidth = 1.6f,
-    )
-}
-
-/**
- * 「このタームを終了」を表す停止円アイコン。
- * ホーム画面において現在進行中のタームを終了させるボタンのアイコンとして用いる。
- */
-val EndTermIcon: ImageVector by lazy {
-    buildVectorIcon(
-        name = "EndTerm",
-        pathString = "M 3,12 a 9,9 0 1,0 18,0 a 9,9 0 1,0 -18,0 M 8.5,8.5 l 7,7",
-        strokeWidth = 1.7f,
-    )
-}
-
-/**
- * 「タームを追加」を表すプラス記号アイコン。
- * ホーム画面下部の新規ターム追加枠内のアイコンとして用いる。
- */
-val AddPlusIcon: ImageVector by lazy {
-    buildVectorIcon(
-        name = "AddPlus",
-        pathString = "M 12,5 v 14 M 5,12 h 14",
-        strokeWidth = 1.8f,
-    )
-}

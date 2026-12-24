@@ -50,15 +50,12 @@ import com.marutyan.termalarm.ui.common.TOP_BAR_CONTENT_GAP
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.domain.StopwatchRunState
 import com.marutyan.termalarm.domain.elapsedMillis
+import com.marutyan.termalarm.stopwatch.formatStopwatchLap
+import com.marutyan.termalarm.stopwatch.formatStopwatchMain
 import com.marutyan.termalarm.ui.common.TermAlarmTopBar
 import com.marutyan.termalarm.ui.theme.IbmPlexMono
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.pressScaleEffect
-
-/**
- * 動作中(RUNNING)の経過時間更新間隔(100ms = 10Hz)。
- * 1/100秒表示の滑らかさを保ちつつ描画負荷を抑える。
- */
 
 /**
  * ストップウォッチタブの画面。design/Stopwatch.dc.html を再現する。
@@ -73,12 +70,11 @@ fun StopwatchScreen(
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    // 読み込みが終わるまではnull
+    val loadedState by viewModel.state.collectAsStateWithLifecycle()
     val laps by viewModel.laps.collectAsStateWithLifecycle()
-    val isRunning = state.runState == StopwatchRunState.RUNNING
+    val isRunning = loadedState?.runState == StopwatchRunState.RUNNING
     val (nowElapsed, nowWall) = rememberTickingNow(isRunning)
-    val elapsed = elapsedMillis(state, nowElapsed, nowWall)
-
 
     // 画面上部の帯。スクロールの外へ置き、どの画面でも同じ位置に固定する
     Column(modifier = Modifier.fillMaxSize()) {
@@ -87,6 +83,9 @@ fun StopwatchScreen(
             onOpenPrivacyPolicy = onOpenPrivacyPolicy,
             onOpenAbout = onOpenAbout,
         )
+        // 読み込みが終わるまでは中身を出さない。初期状態を出すと、計測中でも一瞬「0:00」と「開始」が見える
+        val state = loadedState ?: return@Column
+        val elapsed = elapsedMillis(state, nowElapsed, nowWall)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -359,7 +358,7 @@ fun StopwatchScreen(
 }
 
 /**
- * 動作中(RUNNING)のときに100msごとに現在時刻を更新するComposable。
+ * 動作中(RUNNING)の間、画面を描くたびに現在時刻を更新するComposable。止まっている間は更新しない。
  */
 @Composable
 private fun rememberTickingNow(isRunning: Boolean): Pair<Long, Long> {
@@ -377,40 +376,4 @@ private fun rememberTickingNow(isRunning: Boolean): Pair<Long, Long> {
         }
     }
     return nowElapsed to nowWall
-}
-
-/**
- * メインの経過時間文字列を分秒と小数以下に分割して整形する。
- * design/Stopwatch.dc.html に合わせ、1時間未満は「0:42」と「.18」、1時間以上は「1:23:45」と「.18」とする。
- */
-private fun formatStopwatchMain(millis: Long): Pair<String, String> {
-    val clamped = millis.coerceAtLeast(0L)
-    val hours = clamped / 3_600_000L
-    val minutes = (clamped % 3_600_000L) / 60_000L
-    val seconds = (clamped % 60_000L) / 1000L
-    val centis = (clamped % 1000L) / 10L
-    val mainPart = if (hours > 0) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
-    } else {
-        "%d:%02d".format(minutes, seconds)
-    }
-    val centisPart = ".%02d".format(centis)
-    return mainPart to centisPart
-}
-
-/**
- * ラップ一覧の各行に表示する時間を整形する。
- * design/Stopwatch.dc.html に合わせ、1時間未満は「0:09.42」、1時間以上は「1:23:45.67」とする。
- */
-private fun formatStopwatchLap(millis: Long): String {
-    val clamped = millis.coerceAtLeast(0L)
-    val hours = clamped / 3_600_000L
-    val minutes = (clamped % 3_600_000L) / 60_000L
-    val seconds = (clamped % 60_000L) / 1000L
-    val centis = (clamped % 1000L) / 10L
-    return if (hours > 0) {
-        "%d:%02d:%02d.%02d".format(hours, minutes, seconds, centis)
-    } else {
-        "%d:%02d.%02d".format(minutes, seconds, centis)
-    }
 }

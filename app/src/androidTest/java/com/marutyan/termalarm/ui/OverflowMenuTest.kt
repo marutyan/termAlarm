@@ -7,7 +7,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.marutyan.termalarm.alarm.AlarmSchedulerStore
 import com.marutyan.termalarm.R
 import com.marutyan.termalarm.data.AlarmDatabase
 import com.marutyan.termalarm.data.AlarmRepository
@@ -107,7 +106,8 @@ class OverflowMenuTest {
         composeTestRule.onNodeWithContentDescription(string(R.string.nav_record)).assertExists()
         composeTestRule.onNodeWithContentDescription(string(R.string.nav_timer)).assertExists()
         composeTestRule.onNodeWithContentDescription(string(R.string.nav_stopwatch)).assertExists()
-        composeTestRule.onNodeWithContentDescription(string(R.string.nav_settings)).assertDoesNotExist()
+        // 設定は帯に並べず、上の帯のメニューから開く
+        composeTestRule.onNodeWithContentDescription("設定").assertDoesNotExist()
     }
 
     // ターム（ホーム）画面で上部の帯と三点メニューが表示されることを検証する
@@ -115,7 +115,7 @@ class OverflowMenuTest {
     fun ターム画面でメニューを開くと3項目が表示される() {
         composeTestRule.setContent {
             HomeScreen(
-                viewModel = remember { HomeViewModel(repository, AlarmSchedulerStore(testAppContext())) },
+                viewModel = remember { HomeViewModel(repository, TestScheduleStore(repository)) },
             )
         }
         composeTestRule.onNodeWithText(string(R.string.app_name)).assertExists()
@@ -131,7 +131,7 @@ class OverflowMenuTest {
 
         composeTestRule.setContent {
             HomeScreen(
-                viewModel = remember { HomeViewModel(repository, AlarmSchedulerStore(testAppContext())) },
+                viewModel = remember { HomeViewModel(repository, TestScheduleStore(repository)) },
                 onOpenSettings = { openedSettings = true },
                 onOpenPrivacyPolicy = { openedPrivacy = true },
                 onOpenAbout = { openedAbout = true },
@@ -159,7 +159,7 @@ class OverflowMenuTest {
     fun 通常アラーム画面でメニューを開くと3項目が表示される() {
         composeTestRule.setContent {
             AlarmsScreen(
-                viewModel = remember { AlarmsViewModel(repository, AlarmSchedulerStore(testAppContext())) },
+                viewModel = remember { AlarmsViewModel(repository, TestScheduleStore(repository)) },
                 onAddAlarm = {},
                 onEditAlarm = {},
             )

@@ -4,16 +4,19 @@ import android.content.Context
 import android.os.SystemClock
 import com.marutyan.termalarm.data.Repositories
 import com.marutyan.termalarm.data.TimerRepository
-import com.marutyan.termalarm.domain.TimerRunState
 import com.marutyan.termalarm.domain.TimerState
 import com.marutyan.termalarm.domain.extendTimer
 import com.marutyan.termalarm.domain.finishTimer
+import com.marutyan.termalarm.domain.hasTickingTimer
 import com.marutyan.termalarm.domain.isDue
 import com.marutyan.termalarm.domain.pauseTimer
+import com.marutyan.termalarm.domain.rebaseTimerAfterReboot
 import com.marutyan.termalarm.domain.resetTimer
 import com.marutyan.termalarm.domain.resumeTimer
 import com.marutyan.termalarm.domain.startTimer
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * タイマーの状態を変える操作を1か所へまとめる。
@@ -23,6 +26,14 @@ import kotlinx.coroutines.flow.first
  * 呼び出し側それぞれに手順を書き写さない。
  */
 object TimerActions {
+
+    /**
+     * 保存されたタイマーを読んでから書き戻すまでを、1つずつ順番に行うための鍵。
+     * 画面や通知の操作と、期限が来たときの処理は別々のコルーチンから同じ行を書く。
+     * 重なると、0になる瞬間に押した「+1分」が鳴動中への書き換えで上書きされて消えることがある。
+     * すべての呼び出しは同じプロセスの中なので、この1つで足りる。
+     */
+    private val stateMutex = Mutex()
 
     /**
      * 新しいタイマーを始める。戻り値は作られたタイマーのid。
@@ -46,7 +57,7 @@ object TimerActions {
     }
 
     /**
-     * 通知や画面の「停止」。鳴るのをやめ、設定した長さへ戻して一覧に残す。
+     * 通知や画面の「停止」。鳴るのをやめ、延長する前の設定時間へ戻して一覧に残す。
      * 消すのは「×」の役目とする（純正の時計アプリも停止では消えない）。
      */
     suspend fun stop(context: Context, id: Long) {
@@ -55,7 +66,7 @@ object TimerActions {
 
     /** 「×」。タイマーを一覧から消す。 */
     suspend fun delete(context: Context, id: Long) {
-        repository(context).delete(id)
+        stateMutex.withLock { repository(context).delete(id) }
         TimerScheduler.cancel(context, id)
         afterChange(context)
     }
@@ -82,32 +93,56 @@ object TimerActions {
      */
     suspend fun markDueTimersFinished(context: Context): Boolean {
         val repo = repository(context)
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val nowWall = System.currentTimeMillis()
-        var changed = false
-        repo.observeAll().first().forEach { state ->
-            if (isDue(state, nowElapsed, nowWall)) {
-                repo.update(finishTimer(state, nowElapsed, nowWall))
-                TimerScheduler.cancel(context, state.id)
-                changed = true
-            }
+        val finishedIds = stateMutex.withLock {
+            // 時刻は鍵を取った後で測る。待っている間に他の操作で延長されていれば、その結果で判定する
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val nowWall = System.currentTimeMillis()
+            // 予約の取り消しも鍵の中で行う。外で行うと、直後の「+1分」が入れ直した予約まで消してしまう
+            repo.observeAll().first()
+                .filter { isDue(it, nowElapsed, nowWall) }
+                .onEach {
+                    repo.update(finishTimer(it, nowElapsed, nowWall))
+                    TimerScheduler.cancel(context, it.id)
+                }
+                .map { it.id }
         }
-        if (changed) refreshNotification(context)
-        return changed
+        if (finishedIds.isNotEmpty()) refreshNotification(context)
+        return finishedIds.isNotEmpty()
     }
 
-    /** 状態を1件変えて、予約と通知を合わせ直す */
-    suspend fun mutate(context: Context, id: Long, transform: (TimerState, Long, Long) -> TimerState) {
+    /**
+     * 端末の再起動やアプリの更新の後に、動作中のタイマーを立て直す。
+     * 消えた完了の予約を入れ直し、止まっていた間に期限が過ぎたものは鳴動中へ移し、通知とサービスを出し直す。
+     *
+     * [rebooted]がtrueのとき（起動完了の受け口から呼ぶとき）だけ、残り時間を壁時計の差分で
+     * 今のelapsedRealtimeへ張り直す。アプリの更新のように再起動していない契機で壁時計を使うと、
+     * それまでに利用者が時計を変えた分だけ残り時間がずれる。
+     */
+    suspend fun restoreAfterRestart(context: Context, rebooted: Boolean) {
         val repo = repository(context)
-        val state = repo.getById(id) ?: return
-        repo.update(transform(state, SystemClock.elapsedRealtime(), System.currentTimeMillis()))
-        TimerScheduler.reschedule(context, id)
+        val runningIds = stateMutex.withLock {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val nowWall = System.currentTimeMillis()
+            repo.getAllRunningOnce().map { state ->
+                if (rebooted) repo.update(rebaseTimerAfterReboot(state, nowElapsed, nowWall))
+                state.id
+            }
+        }
+        runningIds.forEach { TimerScheduler.reschedule(context, it) }
+        markDueTimersFinished(context)
         afterChange(context)
     }
 
-    /** 鳴っているタイマーが1つでもあるか。音を鳴らし続けるかの判断に使う */
-    suspend fun hasRingingTimer(context: Context): Boolean =
-        repository(context).observeAll().first().any { it.runState == TimerRunState.FINISHED }
+    // 状態を1件変えて、予約と通知を合わせ直す。読みと書きの間に他の操作が割り込まないよう鍵を取る
+    private suspend fun mutate(context: Context, id: Long, transform: (TimerState, Long, Long) -> TimerState) {
+        val repo = repository(context)
+        stateMutex.withLock {
+            val state = repo.getById(id) ?: return
+            repo.update(transform(state, SystemClock.elapsedRealtime(), System.currentTimeMillis()))
+        }
+        TimerScheduler.reschedule(context, id)
+        afterChange(context)
+    }
 
     /** いまの一覧に合わせて通知を出し直す */
     suspend fun refreshNotification(context: Context) {
@@ -125,12 +160,10 @@ object TimerActions {
      */
     suspend fun afterChange(context: Context) {
         refreshNotification(context)
-        val hasTicking = repository(context).observeAll().first().any {
-            it.runState == TimerRunState.RUNNING || it.runState == TimerRunState.FINISHED
-        }
-        if (hasTicking) TimerForegroundService.start(context)
+        if (hasTickingTimer(repository(context).observeAll().first())) TimerForegroundService.start(context)
     }
 
+    // 状態の読み書きの入口
     private fun repository(context: Context): TimerRepository =
         Repositories.timer(context)
 }

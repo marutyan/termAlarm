@@ -1,7 +1,6 @@
 package com.marutyan.termalarm.ui.navigation
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,15 +62,7 @@ fun TermAlarmBottomBar(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val bottomBarItems = listOf(
-                NavItem.TERMS,
-                NavItem.STANDARD_ALARM,
-                NavItem.RECORD,
-                NavItem.TIMER,
-                NavItem.STOPWATCH,
-            )
-
-            bottomBarItems.forEach { item ->
+            NavItem.entries.forEach { item ->
                 BottomBarItem(
                     item = item,
                     isSelected = item == selectedItem,
@@ -84,7 +76,7 @@ fun TermAlarmBottomBar(
 
 /**
  * 下部ナビゲーション帯に配置される各機能の操作ボタン。
- * 幅5等分かつ高さ60dpのタップ領域を確保し、上部の23dpアイコンと下部の11spテキストで画面種別を表現する。
+ * 幅5等分かつ高さ60dpのタップ領域を確保し、上部の23dpアイコンと下部の13spテキストで画面種別を表現する。
  */
 @Composable
 private fun BottomBarItem(
@@ -104,7 +96,9 @@ private fun BottomBarItem(
             .semantics {
                 contentDescription = label
             }
-            .clickable(
+            // 選ばれているかをTalkBackへ伝えるため、押せるだけでなく選択の状態も持たせる
+            .selectable(
+                selected = isSelected,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = true),
                 role = Role.Tab,

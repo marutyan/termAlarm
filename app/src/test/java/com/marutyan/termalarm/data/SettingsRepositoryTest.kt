@@ -34,7 +34,7 @@ class SettingsRepositoryTest {
             enabledGames = setOf(GameType.MIRROR_TEXT, GameType.WALK),
         )
 
-        repository.update(settings)
+        repository.update { settings }
 
         assertEquals(settings, repository.observe().first())
     }
@@ -42,14 +42,56 @@ class SettingsRepositoryTest {
     @Test
     fun `一部だけ変更した保存は他の項目を保ったまま上書きする`() = runTest {
         val repository = SettingsRepository(FakeAppSettingsDao())
-        repository.update(AppSettings(silenceAfterMinutes = 5))
+        repository.update { AppSettings(silenceAfterMinutes = 5) }
 
-        val current = repository.observe().first()
-        repository.update(current.copy(fadeInSeconds = 20))
+        repository.update { it.copy(fadeInSeconds = 20) }
 
         val loaded = repository.observe().first()
         assertEquals(5, loaded.silenceAfterMinutes)
         assertEquals(20, loaded.fadeInSeconds)
+    }
+
+    // 画面が古い値を持ったまま続けて変えても、先の変更が残ることを確かめる
+    @Test
+    fun `続けて別の項目を変えると両方の変更が残る`() = runTest {
+        val repository = SettingsRepository(FakeAppSettingsDao())
+
+        repository.update { it.copy(vibration = false) }
+        repository.update { it.copy(wakeCheckMinutes = 15) }
+
+        val loaded = repository.observe().first()
+        assertFalse(loaded.vibration)
+        assertEquals(15, loaded.wakeCheckMinutes)
+    }
+
+    // 保存済みの値を読む前に1項目だけ変えても、ほかの項目が既定値へ戻らないことを確かめる
+    @Test
+    fun `保存済みの設定に1項目だけ変えるとほかの項目は保たれる`() = runTest {
+        val dao = FakeAppSettingsDao()
+        val saved = AppSettings(
+            alarmSoundUri = "content://media/alarm/3",
+            vibration = false,
+            fadeInSeconds = 25,
+            silenceAfterMinutes = 10,
+            wakeCheckMinutes = 3,
+            theme = AppTheme.LIGHT,
+            enabledGames = setOf(GameType.TRANSCRIBE),
+        )
+        dao.upsert(saved.toEntity())
+        val repository = SettingsRepository(dao)
+
+        repository.update { it.copy(theme = AppTheme.BLACK) }
+
+        assertEquals(saved.copy(theme = AppTheme.BLACK), repository.observe().first())
+    }
+
+    @Test
+    fun `未保存のときの更新は既定値に対して行う`() = runTest {
+        val repository = SettingsRepository(FakeAppSettingsDao())
+
+        repository.update { it.copy(fadeInSeconds = 30) }
+
+        assertEquals(AppSettings(fadeInSeconds = 30), repository.observe().first())
     }
 
     @Test
@@ -64,7 +106,7 @@ class SettingsRepositoryTest {
             theme = AppTheme.NAVY,
         )
 
-        repository.update(settings)
+        repository.update { settings }
 
         val loaded = repository.observe().first()
         assertNull(loaded.silenceAfterMinutes)
@@ -79,13 +121,13 @@ class SettingsRepositoryTest {
     fun `配色の設定が保存して読み直しても保たれる`() = runTest {
         val repository = SettingsRepository(FakeAppSettingsDao())
 
-        repository.update(AppSettings(theme = AppTheme.BLACK))
+        repository.update { AppSettings(theme = AppTheme.BLACK) }
         assertEquals(AppTheme.BLACK, repository.observe().first().theme)
 
-        repository.update(AppSettings(theme = AppTheme.LIGHT))
+        repository.update { AppSettings(theme = AppTheme.LIGHT) }
         assertEquals(AppTheme.LIGHT, repository.observe().first().theme)
 
-        repository.update(AppSettings(theme = AppTheme.DYNAMIC))
+        repository.update { AppSettings(theme = AppTheme.DYNAMIC) }
         assertEquals(AppTheme.DYNAMIC, repository.observe().first().theme)
     }
 
@@ -98,7 +140,7 @@ class SettingsRepositoryTest {
         val repository = SettingsRepository(FakeAppSettingsDao())
         val customGames = setOf(GameType.MIRROR_TEXT, GameType.WALK, GameType.SEQUENCE_RECALL)
 
-        repository.update(AppSettings(enabledGames = customGames))
+        repository.update { AppSettings(enabledGames = customGames) }
 
         val loaded = repository.observe().first()
         assertEquals(customGames, loaded.enabledGames)

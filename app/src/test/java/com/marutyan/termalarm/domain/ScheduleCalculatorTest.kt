@@ -57,11 +57,7 @@ class ScheduleCalculatorTest {
     @Test
     fun `spanが割り切れない場合は最後の鳴動がendMinutesより前になる`() {
         // 7:00-9:00(span=120分)を7分間隔にすると 120/7+1=18回。最後は 7:00+17*7分=8:59 で、
-        // 9:00そのものは鳴らない（次の8:59+7分=9:06は範囲外）。
-        // ※ docs/SPEC.md本文の記載例は「最後は8:57」だが、SPECが定義する計算式
-        //   (span/intervalMinutes+1、occurrenceはstart+k*interval)通りに計算すると8:59になり、
-        //   本文中の具体例の数値そのものがこの式と矛盾している（8:57は7分刻みの倍数ではない）。
-        //   計算式を共通契約として優先し、本文の例の数値は誤りとみなして実装・テストした。
+        // 9:00そのものは鳴らない（次の8:59+7分=9:06は範囲外）。docs/SPEC.md「JVM単体テスト」の例と同じ
         val s = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60, startIntervalMinutes = 7)
         assertEquals(18, occurrenceCount(s))
 
@@ -129,6 +125,25 @@ class ScheduleCalculatorTest {
     }
 
     @Test
+    fun `日をまたぐ曜日なしタームは翌日の最後の回を過ぎてから鳴り終わったと判定される`() {
+        // 23:00-01:00・30分間隔（全5回: 23:00,23:30,00:00,00:30,01:00）。月曜の夜に始まるセッション
+        val monday = LocalDate.of(2024, 1, 1)
+        val tuesday = monday.plusDays(1)
+        val s = schedule(startMinutes = 23 * 60, endMinutes = 60, startIntervalMinutes = 30)
+
+        // 日付が変わった後も、同じセッションの回が残っている間は鳴り終わっていない
+        val at2330 = ZonedDateTime.of(monday, java.time.LocalTime.of(23, 30), TOKYO)
+        assertFalse(isOneShotSessionFinished(s, at2330))
+        val at0030 = ZonedDateTime.of(tuesday, java.time.LocalTime.of(0, 30), TOKYO)
+        assertFalse(isOneShotSessionFinished(s, at0030))
+
+        // 最後の回(火曜1:00)が鳴ったら、次は火曜23:00の別のセッションなので鳴り終わっている
+        val at0100 = ZonedDateTime.of(tuesday, java.time.LocalTime.of(1, 0), TOKYO)
+        assertEquals(ZonedDateTime.of(tuesday, java.time.LocalTime.of(23, 0), TOKYO), nextTrigger(s, at0100))
+        assertTrue(isOneShotSessionFinished(s, at0100))
+    }
+
+    @Test
     fun `enabledがfalseならnull`() {
         val s = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60, startIntervalMinutes = 5, enabled = false)
         val now = ZonedDateTime.of(LocalDate.of(2024, 1, 3), java.time.LocalTime.of(6, 0), TOKYO)
@@ -139,7 +154,7 @@ class ScheduleCalculatorTest {
 
     @Test
     fun `skippedSessionStartと一致するセッションは飛ばして次の該当曜日へ進む`() {
-        val monday = LocalDate.of(2024, 1, 1) // このMondayを「今日はもう止める」でスキップ済みとする
+        val monday = LocalDate.of(2024, 1, 1) // この月曜を「タームを終了」でスキップ済みとする
         val nextMonday = monday.plusWeeks(1)
         val s = schedule(
             startMinutes = 7 * 60,
@@ -153,11 +168,43 @@ class ScheduleCalculatorTest {
         assertEquals(ZonedDateTime.of(nextMonday, java.time.LocalTime.of(7, 0), TOKYO), nextTrigger(s, mondayMorning))
     }
 
+    // --- 複数のタームから次に鳴るものを選ぶ ---
+
+    @Test
+    fun `次の鳴動は無効なタームを除いて最も早いものを選ぶ`() {
+        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, TOKYO)
+        val disabled = schedule(7 * 60, 7 * 60, 1, enabled = false)
+        val eight = schedule(8 * 60, 8 * 60, 1)
+        val nine = schedule(9 * 60, 9 * 60, 1)
+
+        // 7:00 のタームは無効なので、8:00 が選ばれる
+        val expected = NextRing(eight, ZonedDateTime.of(2026, 9, 16, 8, 0, 0, 0, TOKYO))
+        assertEquals(expected, nextRing(listOf(disabled, nine, eight), now))
+    }
+
+    @Test
+    fun `有効なタームが無いときは次の鳴動なしになる`() {
+        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, TOKYO)
+
+        assertNull(nextRing(listOf(schedule(7 * 60, 7 * 60, 1, enabled = false)), now))
+        assertNull(nextRing(emptyList(), now))
+    }
+
+    @Test
+    fun `同じ時刻に鳴るタームは並び順で先のものを選ぶ`() {
+        val now = ZonedDateTime.of(2026, 9, 16, 6, 0, 0, 0, TOKYO)
+        val first = schedule(8 * 60, 9 * 60, 5)
+        val second = schedule(8 * 60, 9 * 60, 10)
+
+        assertEquals(first, nextRing(listOf(first, second), now)?.schedule)
+        assertEquals(second, nextRing(listOf(second, first), now)?.schedule)
+    }
+
     // --- 残り鳴動回数（現在鳴っている回を含めない） ---
 
     @Test
     fun `7時05分が鳴っているとき残りは23回で次は7時10分`() {
-        // docs/SPEC.md「追記: 残り鳴動回数の数え方」の例そのもの
+        // docs/SPEC.md「残り回数の数え方」の例そのもの
         val today = LocalDate.of(2024, 1, 3)
         val s = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60, startIntervalMinutes = 5)
         val ringingAt = ZonedDateTime.of(today, java.time.LocalTime.of(7, 5), TOKYO)
@@ -234,7 +281,7 @@ class ScheduleCalculatorTest {
         assertEquals(java.time.ZoneOffset.ofHours(-4), next?.offset)
     }
 
-    // 一覧の「今日はもう止める」の導線は、押して意味があるときだけ出す。
+    // 「タームを終了」の導線は、押して意味があるときだけ出す。
     // 常時出すと、アラーム自体を無効にするトグルとの違いが伝わらなくなる。
     @Test
     fun `当日終了はこれから鳴る回が残っているときだけ実行できる`() {
@@ -259,71 +306,6 @@ class ScheduleCalculatorTest {
 
         val alreadySkipped = schedule(7 * 60, 9 * 60, 5, repeatDays = DayOfWeek.entries.toSet(), skippedSessionStart = today)
         assertFalse(canEndTodaySession(alreadySkipped, ZonedDateTime.of(today, java.time.LocalTime.of(7, 30), TOKYO)))
-    }
-
-    // --- 残り時間表示(remainingTimeUntilNextTrigger) ---
-    // 毎週月曜7:00のみ鳴る単発アラームを固定し、「now」だけを動かして各粒度の境界を検証する。
-    // 2024-01-08は月曜日で、隔週などではなく毎週鳴るため次回は必ずこの日時に一致する。
-
-    private val weeklyMondayAlarm = schedule(7 * 60, 7 * 60, 5, repeatDays = setOf(DayOfWeek.MONDAY))
-    private val mondayTrigger = ZonedDateTime.of(2024, 1, 8, 7, 0, 0, 0, TOKYO)
-
-    @Test
-    fun `残り59秒は1分未満、ちょうど60秒で1分表示に切り替わる`() {
-        assertEquals(
-            RemainingTime.LessThanOneMinute,
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusSeconds(59)),
-        )
-        assertEquals(
-            RemainingTime.Minutes(1),
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusSeconds(60)),
-        )
-    }
-
-    @Test
-    fun `残り59分は分表示、ちょうど60分で時間表示に切り替わる`() {
-        assertEquals(
-            RemainingTime.Minutes(59),
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusMinutes(59)),
-        )
-        assertEquals(
-            RemainingTime.HoursAndMinutes(1, 0),
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusMinutes(60)),
-        )
-    }
-
-    @Test
-    fun `8時間30分は時間と分の組で表す`() {
-        assertEquals(
-            RemainingTime.HoursAndMinutes(8, 30),
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusMinutes(8 * 60 + 30)),
-        )
-    }
-
-    @Test
-    fun `残り23時間59分は時間表示、ちょうど24時間で日表示に切り替わる`() {
-        assertEquals(
-            RemainingTime.HoursAndMinutes(23, 59),
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusMinutes(23 * 60 + 59)),
-        )
-        assertEquals(
-            RemainingTime.Days(1),
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusHours(24)),
-        )
-    }
-
-    @Test
-    fun `2日先は日数のみで表す`() {
-        assertEquals(
-            RemainingTime.Days(2),
-            remainingTimeUntilNextTrigger(weeklyMondayAlarm, mondayTrigger.minusDays(2)),
-        )
-    }
-
-    @Test
-    fun `無効なアラームは残り時間を返さない`() {
-        val disabled = weeklyMondayAlarm.copy(enabled = false)
-        assertNull(remainingTimeUntilNextTrigger(disabled, mondayTrigger.minusMinutes(30)))
     }
 
     @Test

@@ -61,7 +61,10 @@ Play Console へアップロードするのはこのファイルです。
 
 1. Manifestに書いた画面や処理が、削られずに残っているかを照合する
 2. 実機へ入れて起動し、落ちないことを確かめる
-3. データベースが作られたことを確かめる
+3. アプリを開き直して、落ちないことと、削られたクラスを呼び出していないことを確かめる
+
+**実機に入っているTermAlarmは一度アンインストールされ、タームなどのデータも消えます。**
+開発中のものと署名が違い、上書きできないためです。
 
 1が重要です。Activity・Service・BroadcastReceiver はManifestから名前で
 参照されるだけで、コード上の呼び出しがありません。そのため何もしないと削除され、
@@ -81,7 +84,7 @@ Play Console へアップロードするのはこのファイルです。
 |---|---|
 | Play Consoleのアカウント | 登録が必要 |
 | プライバシーポリシーのURL | 本文は `docs/PRIVACY.md` にある。どこかに公開してURLを得る |
-| アイコン | 512x512 PNG |
+| アイコン | 512x512 PNG。`docs/store/play-icon-512.png` を使う |
 | スクリーンショット | 携帯用に2枚以上 |
 | ストアの説明文 | 下記の案を使えます |
 | データ安全性の申告 | 「データを収集しない」を選ぶ |
@@ -104,9 +107,10 @@ TermAlarmは、鳴らす時刻をひとつ指定するのではなく、時刻�
 ■ 主な機能
 ・時刻の範囲と間隔を指定して繰り返し鳴らす
 ・繰り返す曜日の指定
-・寝ぼけて止めてしまうのを防ぐ「止めにくさ」の設定
 ・止める前に簡単な問題を出して、考えないと止められないようにする
-・タイマー、ストップウォッチ、アナログ／デジタルの時計
+・タームが終わった後にもう一度だけ鳴らす、二度寝チェック
+・何回目で起きたかの記録
+・タイマー、ストップウォッチ、ホーム画面に置く時計
 
 ■ 開始と終了を同じ時刻にすれば
 ふつうのアラームとして使えます。
@@ -147,19 +151,13 @@ TermAlarmは、鳴らす時刻をひとつ指定するのではなく、時刻�
 
 ## 手で確かめること
 
-### 2026年9月5日の点検結果
+### 公開前の設定
 
-公開前設定の点検を行い、以下を確認した。
+- `versionCode` と `versionName`（`app/build.gradle.kts`）が、出す版に合っている
+- `compileSdk` と `targetSdk` が、その時点のGoogle Playの要件を満たしている
+- `AndroidManifest.xml` の権限が、次の一覧のとおり全て使われている
 
-| 項目 | 確認内容 | 結果 |
-|---|---|---|
-| バージョン | `versionCode` が 1、`versionName` が "1.0" と初回リリースとして妥当か | 確認済み（変更なし） |
-| 権限 | `AndroidManifest.xml` の全10件の権限がコード内で実際に使われており、不要な権限が残っていないか | 確認済み（全10件利用中、不要権限なし） |
-| アプリ情報 | アプリ名（`@string/app_name`）、アイコン（`ic_launcher` / `ic_launcher_round`）、テーマ（`@style/Theme.TermAlarm`）の指定・リソースが存在するか | 確認済み（指定・リソースとも揃っている） |
-| SDKバージョン | `compileSdk` (37) と `targetSdk` (37) が Google Play の要件を満たしているか | 確認済み（要件を満たしている） |
-| リリースビルド | `./gradlew assembleRelease` が警告なく成功するか | 成功（警告なし） |
-
-#### 権限の使用状況
+### 権限の使いみち
 
 - `SCHEDULE_EXACT_ALARM` (maxSdkVersion=32): Android 12/12L向けの正確なアラーム予約（`AlarmScheduler`）
 - `USE_EXACT_ALARM`: Android 13以降向けの正確なアラーム予約（`AlarmScheduler`）
@@ -167,14 +165,15 @@ TermAlarmは、鳴らす時刻をひとつ指定するのではなく、時刻�
 - `POST_PROMOTED_NOTIFICATIONS`: タイマーの残り時間をステータスバーへ出す（`TimerNotifications`）。
   実行時に許可を求める種類ではなく、宣言するだけで効く
 - `RECEIVE_BOOT_COMPLETED`: 端末再起動時のアラーム・タイマー・ストップウォッチの復元（各RescheduleReceiver）
-- `FOREGROUND_SERVICE`: フォアグラウンドサービスの実行（`RingingService`, `TimerRingingService`, `StopwatchForegroundService`）
-- `FOREGROUND_SERVICE_MEDIA_PLAYBACK`: 音声再生を行うフォアグラウンドサービス用（`RingingService`, `TimerRingingService`）
-- `FOREGROUND_SERVICE_SPECIAL_USE`: ストップウォッチ用フォアグラウンドサービス（`StopwatchForegroundService`）
-- `VIBRATE`: アラームおよびタイマー鳴動時のバイブレーション（`RingingService`, `TimerRingingService`）
-- `WAKE_LOCK`: アラームおよびタイマー発火時の端末スリープ解除（`AlarmTriggerReceiver`, `TimerTriggerReceiver`）
+- `FOREGROUND_SERVICE`: フォアグラウンドサービスの実行（`RingingService`, `TimerForegroundService`, `StopwatchForegroundService`）
+- `FOREGROUND_SERVICE_MEDIA_PLAYBACK`: 音を鳴らすフォアグラウンドサービス用（`RingingService`, `TimerForegroundService`）
+- `FOREGROUND_SERVICE_SPECIAL_USE`: 計測中の通知を更新するフォアグラウンドサービス用（`StopwatchForegroundService`, `TimerForegroundService`）
+- `VIBRATE`: アラームおよびタイマー鳴動時のバイブレーション（`RingingService`, `TimerForegroundService`）
+- `WAKE_LOCK`: アラームおよびタイマー発火時の端末スリープ解除（`AlarmTriggerReceiver`, `TimerTriggerReceiver`, `TimerForegroundService`）
 - `USE_FULL_SCREEN_INTENT`: ロック画面上での鳴動画面表示用全画面インテント（`RingingService`）
 
-## 6. コードの圧縮についての注意
+### 実機での動作
+
 `verify` の後、時刻を待つ必要があるものだけが残ります。自動化できません。
 
 1. アラームを2分後に仕掛けて、鳴ることを確かめる
@@ -188,13 +187,13 @@ TermAlarmは、鳴らす時刻をひとつ指定するのではなく、時刻�
 
 ## 付録: フォントのライセンス表記の確認方法
 
-Google Sans Flex の著作権表記は、**フォントファイル自身に埋め込まれた情報が原典**です。
+時刻の数字に使う IBM Plex Mono の著作権表記は、**フォントファイル自身に埋め込まれた情報が原典**です。
 配布ページの表示ではなく、こちらを見ます。
 
 ```sh
 uv run --with fonttools python -c "
 from fontTools.ttLib import TTFont
-n = TTFont('app/src/main/res/font/google_sans_flex.ttf')['name']
+n = TTFont('app/src/main/res/font/ibm_plex_mono_var.ttf')['name']
 print(n.getDebugName(0))   # 著作権
 print(n.getDebugName(1))   # ファミリ名
 print(n.getDebugName(5))   # バージョン
@@ -202,14 +201,14 @@ print(n.getDebugName(14))  # ライセンスURL
 "
 ```
 
-2026年9月3日の確認結果。
+次の値が出ます。
 
 | 項目 | 値 |
 |---|---|
-| 著作権 | Copyright 2015 Google LLC. All Rights Reserved. |
-| ファミリ名 | Google Sans Flex 18pt |
-| バージョン | Version 4.005 |
-| ライセンスURL | https://openfontlicense.org |
+| 著作権 | Copyright 2017 IBM Corp. All rights reserved. |
+| ファミリ名 | IBM Plex Mono Var |
+| バージョン | Version 1.000 |
+| ライセンスURL | http://scripts.sil.org/OFL |
 
-ライセンス本文は、Google Fonts が配布する OFL.txt と照合して完全一致（4052文字）を
-確認しました。フォントを差し替えたときは、この手順で表記を作り直してください。
+アプリに入れるライセンス本文は `app/src/main/res/raw/font_license.txt` です。
+フォントを差し替えたときは、この手順で表記を確かめ、ライセンス本文も差し替えてください。
