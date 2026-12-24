@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!--
         ウィジェットの時刻を描くTextClock（layout/widget_time_clock_*.xml）に共通の属性。
         RemoteViewsからは書体や太さを実行時に変えられないため、書体と太さの組み合わせごとにレイアウトを分けているが、
@@ -18,9 +18,10 @@
     <!--
         標準の太さ（400）。
         API 28未満（minSdk 26/27）ではtextFontWeightが効かないが、標準の太さなので見え方は変わらない。
+        無視されるだけで害が無いため、tools:targetApiでlintに意図したものだと伝える（太字も同じ）。
     -->
     <style name="Widget.TermAlarm.TimeClock.Regular">
-        <item name="android:textFontWeight">400</item>
+        <item name="android:textFontWeight" tools:targetApi="28">400</item>
     </style>
 
     <!--
@@ -29,7 +30,7 @@
         API 28以上ではtextFontWeightが指定されているとtextStyleのboldは無視されるため、textFontWeightも700にする。
     -->
     <style name="Widget.TermAlarm.TimeClock.Bold">
-        <item name="android:textFontWeight">700</item>
+        <item name="android:textFontWeight" tools:targetApi="28">700</item>
         <item name="android:textStyle">bold</item>
     </style>
 </resources>
