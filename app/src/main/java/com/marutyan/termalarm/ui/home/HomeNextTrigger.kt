@@ -54,7 +54,7 @@ import com.marutyan.termalarm.ui.theme.IbmPlexMono
 import com.marutyan.termalarm.ui.theme.customColors
 import com.marutyan.termalarm.ui.theme.homeNextTriggerExpandSpec
 import com.marutyan.termalarm.ui.theme.ibmPlexMonoFontFamily
-import com.marutyan.termalarm.ui.timer.isReduceMotionEnabled
+import com.marutyan.termalarm.ui.theme.isReduceMotionEnabled
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime

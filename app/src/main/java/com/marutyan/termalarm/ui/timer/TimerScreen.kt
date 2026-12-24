@@ -67,6 +67,7 @@ import com.marutyan.termalarm.domain.TimerState
 import com.marutyan.termalarm.domain.millisUntilNextSecondBoundary
 import com.marutyan.termalarm.domain.remainingMillis
 import com.marutyan.termalarm.ui.common.TermAlarmTopBar
+import com.marutyan.termalarm.ui.theme.isReduceMotionEnabled
 import com.marutyan.termalarm.ui.theme.pressScaleEffect
 import com.marutyan.termalarm.ui.theme.timerAddFadeSpec
 import com.marutyan.termalarm.ui.theme.timerAddSlideSpec

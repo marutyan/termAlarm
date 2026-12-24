@@ -1,8 +1,6 @@
 package com.marutyan.termalarm.ui.timer
 
-import android.content.Context
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
@@ -55,22 +53,6 @@ private const val TIMER_RESET_PATH =
     "M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -8,8s3.58,8 8,8c3.73,0 6.84,-2.55 7.73,-6" +
         "h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78" +
         "L13,11h7V4L17.65,6.35z"
-
-/**
- * 端末の「アニメーションを減らす」または「アニメーションの無効化」が有効になっているかを判定する。
- * 動きに弱い利用者に配慮し、アニメーションの抑制設定を検知するために用いる。
- */
-fun isReduceMotionEnabled(context: Context): Boolean {
-    return try {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1.0f,
-        ) == 0f
-    } catch (_: Exception) {
-        false
-    }
-}
 
 /**
  * タイマーの円形プログレスの進捗割合(0f..1f)を計算・提供する。

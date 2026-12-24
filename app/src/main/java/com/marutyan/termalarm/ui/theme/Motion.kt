@@ -1,5 +1,7 @@
 package com.marutyan.termalarm.ui.theme
 
+import android.content.Context
+import android.provider.Settings
 import androidx.activity.BackEventCompat
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -28,6 +30,22 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+
+/**
+ * 端末の「アニメーションを減らす」または「アニメーションの無効化」が有効になっているかを判定する。
+ * 動きに弱い利用者に配慮し、アニメーションの抑制設定を検知するために用いる。
+ */
+fun isReduceMotionEnabled(context: Context): Boolean {
+    return try {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1.0f,
+        ) == 0f
+    } catch (_: Exception) {
+        false
+    }
+}
 
 // 画面が入れ替わるときの時間(ミリ秒)。
 // 薄く消えて薄く現れるだけなので短くてよい。長いと閉じたのに残っているように見える。
@@ -79,7 +97,6 @@ const val BUTTON_PRESS_DURATION_MS = 100
 
 // タイマーカードの状態切り替え時に色を遷移させる時間(ミリ秒)。急激な明度や色の変化を和らげるために定義する。
 const val TIMER_COLOR_TRANSITION_DURATION_MS = 200
-
 
 // ホーム画面の「次の鳴動」セクションの開閉アニメーション時間(ミリ秒)。
 // 出現・消滅に合わせて下の一覧が滑らかに追従するよう定義する。

@@ -52,6 +52,7 @@ import com.marutyan.termalarm.domain.timerDisplayText
 import com.marutyan.termalarm.domain.userLabelOrNull
 import com.marutyan.termalarm.ui.theme.IbmPlexMono
 import com.marutyan.termalarm.ui.theme.customColors
+import com.marutyan.termalarm.ui.theme.isReduceMotionEnabled
 import com.marutyan.termalarm.ui.theme.pressScaleEffect
 import com.marutyan.termalarm.ui.theme.timerColorAnimationSpec
 
