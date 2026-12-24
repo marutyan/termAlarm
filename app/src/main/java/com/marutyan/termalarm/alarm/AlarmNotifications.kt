@@ -72,6 +72,7 @@ object AlarmNotifications {
         NotificationManager.IMPORTANCE_DEFAULT,
     )
 
+    // 通知の掲示と取り消しの両方で使うNotificationManagerの取得口
     private fun manager(context: Context): NotificationManager =
         context.getSystemService(NotificationManager::class.java)
 }

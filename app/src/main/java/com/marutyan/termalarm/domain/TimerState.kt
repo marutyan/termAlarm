@@ -9,12 +9,12 @@ enum class TimerRunState { RUNNING, PAUSED, FINISHED }
 
 /**
  * タイマー1件の状態。複数のタイマーを同時に動かせるようにするため、idごとに独立してこの状態を持つ
- * （docs/SPEC.md「タイマータブ」）。
+ * （docs/SPEC.md「タイマー」）。
  *
  * 経過時間はSystemClock.elapsedRealtime()を基準に計算する。壁時計(System.currentTimeMillis())は
  * 時刻合わせやタイムゾーン変更で計測が飛ぶため、動作中の計算には使わない。ただしelapsedRealtime()は
  * 端末再起動でゼロに戻ってしまうため、再起動をまたいだ復元にだけ壁時計(anchorWallClockMillis)を使う
- * （docs/SPEC.md「計測の精度について」、両立の詳細はTimerCalculator.remainingMillis参照）。
+ * （docs/SPEC.md「計測の精度」、両立の詳細はTimerCalculator.remainingMillis参照）。
  */
 data class TimerState(
     val id: Long,

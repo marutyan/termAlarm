@@ -41,6 +41,7 @@ internal fun AppSettingsEntity.toDomain(): AppSettings = AppSettings(
     enabledGames = enabledGames,
 )
 
+// domain層のAppSettingsをRoomで保存する1行へ変換する
 internal fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
     alarmSoundUri = alarmSoundUri,
     timerSoundUri = timerSoundUri,

@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 /**
  * 動作中(RUNNING)の間だけ生存するフォアグラウンドサービス。秒が変わるたびにRepositoryを読み直して
  * 通知の経過時間を更新し、RUNNINGでなくなったら(一時停止・リセット)自分を止める。
- * 画面を閉じても計測を続ける要件(docs/SPEC.md「ストップウォッチタブ」)のうち、
+ * 画面を閉じても計測を続ける要件(docs/SPEC.md「ストップウォッチ」)のうち、
  * 「通知に経過時間を出す」部分をこのループが担う。計測自体はDBに保存されたanchor値から
  * いつでも再計算できるため、一時停止中はサービスを止めても経過時間の正しさに影響しない。
  *
@@ -105,6 +105,7 @@ class StopwatchForegroundService : Service() {
         return millisUntilNextStopwatchSecond(elapsed) + TICK_OVERSHOOT_MILLIS
     }
 
+    // 経過時間を入れた通知を作り、サービスの通知として出し直す
     private fun updateNotification(elapsedMillis: Long) {
         val notification = buildNotification(elapsedMillis)
         lastNotification = notification
@@ -116,6 +117,7 @@ class StopwatchForegroundService : Service() {
         )
     }
 
+    // 通知の中身を組み立てる。更新のたびに音や振動を出さないようsetOnlyAlertOnceにする
     private fun buildNotification(elapsedMillis: Long): Notification {
         val contentIntent = PendingIntent.getActivity(
             this,
@@ -144,6 +146,7 @@ class StopwatchForegroundService : Service() {
         NotificationManager.IMPORTANCE_LOW,
     )
 
+    // 状態の読み出し口
     private fun repository(): StopwatchRepository = Repositories.stopwatch(this)
 
     override fun onDestroy() {

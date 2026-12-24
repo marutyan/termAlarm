@@ -154,7 +154,7 @@ class ScheduleCalculatorTest {
 
     @Test
     fun `skippedSessionStartと一致するセッションは飛ばして次の該当曜日へ進む`() {
-        val monday = LocalDate.of(2024, 1, 1) // このMondayを「今日はもう止める」でスキップ済みとする
+        val monday = LocalDate.of(2024, 1, 1) // この月曜を「タームを終了」でスキップ済みとする
         val nextMonday = monday.plusWeeks(1)
         val s = schedule(
             startMinutes = 7 * 60,
@@ -204,7 +204,7 @@ class ScheduleCalculatorTest {
 
     @Test
     fun `7時05分が鳴っているとき残りは23回で次は7時10分`() {
-        // docs/SPEC.md「追記: 残り鳴動回数の数え方」の例そのもの
+        // docs/SPEC.md「残り回数の数え方」の例そのもの
         val today = LocalDate.of(2024, 1, 3)
         val s = schedule(startMinutes = 7 * 60, endMinutes = 9 * 60, startIntervalMinutes = 5)
         val ringingAt = ZonedDateTime.of(today, java.time.LocalTime.of(7, 5), TOKYO)
@@ -281,7 +281,7 @@ class ScheduleCalculatorTest {
         assertEquals(java.time.ZoneOffset.ofHours(-4), next?.offset)
     }
 
-    // 一覧の「今日はもう止める」の導線は、押して意味があるときだけ出す。
+    // 「タームを終了」の導線は、押して意味があるときだけ出す。
     // 常時出すと、アラーム自体を無効にするトグルとの違いが伝わらなくなる。
     @Test
     fun `当日終了はこれから鳴る回が残っているときだけ実行できる`() {

@@ -3,16 +3,16 @@ package com.marutyan.termalarm.domain
 import java.text.Normalizer
 import kotlin.random.Random
 
-// 書き写しゲームで使う文字種。紛らわしい0/Oや1/lは避けず単純に全大文字英数字とする（難易度調整はしない、docs/SPEC.md）
+// 書き写しゲームで使う文字種。紛らわしい0/Oや1/lは避けず単純に全大文字英数字とする（docs/SPEC.md「種類」）
 private const val TRANSCRIBE_CHARSET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-// 書き写しゲームの文字数（SPEC「ランダムな英数字8文字」）
+// 書き写しゲームの文字数（docs/SPEC.md「種類」）
 private const val TRANSCRIBE_LENGTH = 8
 
-// 順にタップゲームで並べる数の範囲（SPEC「ばらばらに並んだ1〜12」）
+// 順にタップゲームで並べる数の範囲（docs/SPEC.md「種類」）
 private const val SEQUENTIAL_TAP_MAX = 12
 
-// 端末を振るゲームで要求する回数。難易度調整はせず1問固定にする（docs/SPEC.md「ゲームの実装方針」）
+// 端末を振るゲームで要求する回数。強さの設定（Easy / Hard）では変えない
 private const val SHAKE_REQUIRED_COUNT = 10
 
 // 図形を数えるゲームで並べる図形の総数
@@ -21,9 +21,8 @@ private const val COUNT_SHAPES_TOTAL = 12
 /**
  * 色と文字ゲーム（ストループ）で使う色。文字の意味と文字色を、この中からずらして選ぶ。
  *
- * 名前と実際の色を1つにまとめている。以前は名前の一覧をここに、色の値を画面側に
- * 別々に持っていたため、色を足しても画面側の対応を忘れると、その色だけ黙って
- * 白い文字で出てしまう状態だった。
+ * 名前と実際の色を1つにまとめている。別々に持つと、色を足して片方の対応を忘れたときに、
+ * その色だけ違う色で出ても気付けないため。
  *
  * @property label 画面に出す色の名前
  * @property rgb 文字を塗る色。0xAARRGGBB形式で、画面側でColorへ変換して使う
@@ -63,7 +62,7 @@ private const val MEMORY_PAIRS_COUNT = 6
 private const val WALK_REQUIRED_STEPS = 30
 
 /**
- * 当日終了の前に挟むゲームの種類（docs/SPEC.md「ゲーム」）。出題のたびにこの中からランダムに1つ選ぶ。
+ * 解除チャレンジで出す問題の種類（docs/SPEC.md「種類」）。出題のたびに、有効にした種類の中からランダムに1つ選ぶ。
  */
 enum class GameType {
     ARITHMETIC, // 計算

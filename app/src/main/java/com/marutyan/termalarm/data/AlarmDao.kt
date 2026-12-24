@@ -13,9 +13,11 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface AlarmDao {
+    // 全件を作った順に流す。行が変わるたびに新しい一覧が届く
     @Query("SELECT * FROM alarm_schedule ORDER BY id")
     fun observeAll(): Flow<List<AlarmScheduleEntity>>
 
+    // 1件を1回だけ読む。消された後などで行が無ければnullが返る
     @Query("SELECT * FROM alarm_schedule WHERE id = :id")
     suspend fun getById(id: Long): AlarmScheduleEntity?
 
@@ -23,12 +25,15 @@ interface AlarmDao {
     @Insert
     suspend fun insert(entity: AlarmScheduleEntity): Long
 
+    // 行全体を書き換える。二度寝チェックの予約時刻も上書きするため、設定の保存には[updateKeepingPendingWakeCheck]を使う
     @Update
     suspend fun update(entity: AlarmScheduleEntity)
 
+    // idが一致する行を消す
     @Delete
     suspend fun delete(entity: AlarmScheduleEntity)
 
+    // 有効のフラグだけを書く。行全体を書き戻して、同時に入った別の書き込みを消さないために分けている
     @Query("UPDATE alarm_schedule SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 

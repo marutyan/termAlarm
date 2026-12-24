@@ -16,8 +16,10 @@ class StopwatchRepository(private val dao: StopwatchDao) {
     fun observeState(): Flow<StopwatchState> =
         dao.observeState().map { it?.toDomain() ?: StopwatchState.INITIAL }
 
+    // 今の状態を1回だけ読む。行がまだ無ければStopwatchState.INITIALを返す
     suspend fun getStateOnce(): StopwatchState = dao.getStateOnce()?.toDomain() ?: StopwatchState.INITIAL
 
+    // 状態を書き込む。今の値をもとに変えるときは、先に読んだ値で上書きしないよう[updateStateAtomically]を使う
     suspend fun updateState(state: StopwatchState) = dao.upsertState(state.toEntity())
 
     /**
@@ -33,9 +35,11 @@ class StopwatchRepository(private val dao: StopwatchDao) {
         }
     }
 
+    // ラップを番号の昇順で流す。DBの変更が自動的に反映される
     fun observeLaps(): Flow<List<StopwatchLap>> =
         dao.observeLaps().map { entities -> entities.map { it.toDomain() } }
 
+    // ラップを1回だけ読む
     suspend fun getLapsOnce(): List<StopwatchLap> = dao.getLapsOnce().map { it.toDomain() }
 
     /**
@@ -58,5 +62,6 @@ class StopwatchRepository(private val dao: StopwatchDao) {
         }
     }
 
+    // ラップを1件足す。番号の重なりを防ぐため、画面からは[addLapAtomically]を通す
     suspend fun addLap(lap: StopwatchLap) = dao.insertLap(lap.toEntity())
 }

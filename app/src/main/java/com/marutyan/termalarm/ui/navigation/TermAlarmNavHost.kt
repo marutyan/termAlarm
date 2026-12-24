@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 
+// タブの外側にある画面のルート名。順に、ターム終了のミッション、ミッションの選択、ライセンス情報、プライバシーポリシー
 private const val ROUTE_END_TODAY_GAME = "endTodayGame"
 private const val ROUTE_GAME_LIST = "gameList"
 private const val ROUTE_ABOUT = "about"
@@ -84,6 +85,8 @@ private const val ROUTE_SETTINGS = "settings"
  */
 private val SUB_SCREEN_ROUTES =
     setOf(ROUTE_SETTINGS, ROUTE_GAME_LIST, ROUTE_ABOUT, ROUTE_PRIVACY)
+
+// ルートに載せて画面へ渡す、対象のタームのid
 private const val ARG_ALARM_ID = "alarmId"
 
 // SET_ALARMを受けたAlarmIntentActivity(ui.intent)がMainActivity起動時に付ける拡張。

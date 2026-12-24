@@ -50,7 +50,7 @@ import kotlinx.coroutines.sync.withLock
  * これで画面・通知・ステータスバーのチップが必ず同じ数字になる。
  *
  * 2つ目は、0になったタイマーを鳴らすこと。音はアラームと同じUSAGE_ALARMで鳴らし、
- * マナーモードでも聞こえるようにする（docs/SPEC.md「タイマータブ」）。
+ * マナーモードでも聞こえるようにする（docs/SPEC.md「タイマー」）。
  * 予約(TimerScheduler)が遅れて届いた場合の取りこぼしも、ここの見回りで拾う。
  *
  * 一時停止中のタイマーしか無いときは数字が動かないので、このサービスは止まる。
@@ -243,11 +243,13 @@ class TimerForegroundService : Service() {
      */
     private fun timerSoundUri(settings: AppSettings): String? = settings.timerSoundUri ?: settings.alarmSoundUri
 
+    // 先に開いておいた音源を手放す。使わないまま予定が消えたときと、サービスを畳むときに呼ぶ
     private fun releasePreparedPlayer() {
         preparedPlayer?.let { runCatching { it.release() } }
         preparedPlayer = null
     }
 
+    // 指定idのタイマーの音を鳴らし始め、設定に応じてバイブも始める。止めるまで鳴り続ける
     private fun startRingingFor(id: Long, settings: AppSettings) {
         // 開いてあるものがあればそれを使う。無ければここで開く
         val player = preparedPlayer?.also { preparedPlayer = null }
@@ -267,6 +269,7 @@ class TimerForegroundService : Service() {
         vibrator = AlarmVibration.start(this)
     }
 
+    // 指定idのタイマーの音を止める。鳴っていなければ音には何もしない
     private fun stopRingingFor(id: Long) {
         ringingPlayers.remove(id)?.let { player ->
             runCatching { player.stop() }
@@ -279,10 +282,12 @@ class TimerForegroundService : Service() {
         }
     }
 
+    // 鳴っているタイマーの音をすべて止める
     private fun stopRingingAll() {
         ringingPlayers.keys.toList().forEach { stopRingingFor(it) }
     }
 
+    // 状態の読み出し口
     private fun repository(): TimerRepository = Repositories.timer(this)
 
     override fun onDestroy() {

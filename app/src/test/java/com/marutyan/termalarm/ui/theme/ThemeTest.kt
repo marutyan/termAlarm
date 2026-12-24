@@ -194,7 +194,7 @@ class ThemeTest {
     @Test
     fun typography_captionSizeIsAtLeast13sp() {
         // 画面の文字は13spを下限にしている。11spはAppleのHIGが定める読みやすさの最低線で、
-        // 実機で見ると小さすぎたため、こちらで下限を上げた（docs/SPEC.md「読みやすさ」）
+        // 実機で見ると小さすぎたため、こちらで下限を上げた（docs/SPEC.md「読みやすさと操作しやすさの基準」）
         assertTrue(CaptionStyle.fontSize.value >= 13f)
         assertTrue(AppTypography.labelSmall.fontSize.value >= 13f)
         assertTrue(AppTypography.labelMedium.fontSize.value >= 13f)

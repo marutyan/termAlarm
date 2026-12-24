@@ -11,7 +11,7 @@ import com.marutyan.termalarm.domain.rebaseStopwatchAfterReboot
 
 /**
  * 端末再起動後・アプリ更新後にストップウォッチを復元する
- * （docs/SPEC.md「端末を再起動しても計測を続ける」）。
+ * （docs/SPEC.md「ストップウォッチ」）。
  *
  * アプリを入れ替えるとサービスも通知も消えるため、計測中でも経過が見えなくなる。
  * どちらの契機でも、計測中なら通知のサービスを起こし直す。

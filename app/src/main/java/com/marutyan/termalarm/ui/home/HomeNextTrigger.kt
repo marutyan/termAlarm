@@ -146,7 +146,7 @@ private fun NextTriggerContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // 5. 次の鳴動時刻。44sp、太さ300、主役の色。右に「残り22回」を13sp
+        // 5. 次の鳴動時刻。44sp、太さ300、主役の色。右に「残り22回」を14.5sp
         val nextTimeString = remember(nextTriggerTime, timePattern) {
             nextTriggerTime.format(DateTimeFormatter.ofPattern(timePattern, Locale.getDefault()))
         }
@@ -179,7 +179,7 @@ private fun NextTriggerContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // 6. 範囲と間隔。13.5sp、副次の文字の色
+        // 6. 範囲と間隔。15sp、副次の文字の色
         val rangeAndInterval = remember(schedule, timePattern) {
             formatRangeAndInterval(schedule, timePattern)
         }

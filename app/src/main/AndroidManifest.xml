@@ -50,7 +50,7 @@
         </activity>
 
         <!--
-            純正時計アプリを置き換えるためのインテント受け口(docs/SPEC.md「純正アプリを置き換えるために必要なもの」)。
+            音声操作や他のアプリからアラームを扱うためのインテント受け口(docs/SPEC.md「外部からの受け口」)。
             画面を持たない透明なActivityとして、必要な場合だけMainActivityへ委譲する。
             Theme.Translucent.NoTitleBarを使うのは、DB書き込みを待つ非同期処理を挟むため
             Theme.NoDisplay(onResumeより前にfinish必須)が使えないから。

@@ -6,7 +6,7 @@ import com.marutyan.termalarm.domain.StopwatchRunState
 import com.marutyan.termalarm.domain.StopwatchState
 
 // stopwatch_stateテーブルの主キー固定値。ストップウォッチはアプリ全体で1つだけ存在する
-// 単一行のシングルトンテーブルとして扱う(複数同時計測はSPEC対象外のため)
+// 単一行のシングルトンテーブルとして扱う(同時に計測できるのは1つだけのため)
 internal const val STOPWATCH_SINGLETON_ID = 0
 
 /**
@@ -25,6 +25,7 @@ data class StopwatchStateEntity(
     val runState: String, // StopwatchRunState.name
 )
 
+// 保存された1行をdomain層のStopwatchStateへ変換する
 internal fun StopwatchStateEntity.toDomain() = StopwatchState(
     accumulatedMillis = accumulatedMillis,
     anchorElapsedRealtime = anchorElapsedRealtime,
@@ -39,6 +40,7 @@ internal fun StopwatchStateEntity.toDomain() = StopwatchState(
 internal fun stopwatchRunStateOf(name: String): StopwatchRunState =
     StopwatchRunState.entries.firstOrNull { it.name == name } ?: StopwatchRunState.PAUSED
 
+// domain層のStopwatchStateをRoomで保存する1行へ変換する
 internal fun StopwatchState.toEntity() = StopwatchStateEntity(
     accumulatedMillis = accumulatedMillis,
     anchorElapsedRealtime = anchorElapsedRealtime,

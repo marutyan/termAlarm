@@ -197,9 +197,11 @@ fun FullScreenIntentPermissionBanner() {
     }
 }
 
+// このアプリの設定画面を開くIntent。要求ダイアログを出せない権限を、端末の設定で直してもらうために使う
 private fun appSettingsIntent(packageName: String): Intent =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())
 
+/** 権限の案内の共通の見た目。説明と、許可や設定へ進むボタンを縦に並べる。 */
 @Composable
 private fun PermissionBanner(message: String, actionLabel: String, onAction: () -> Unit) {
     Column(

@@ -72,7 +72,7 @@ fun resetTimer(state: TimerState, nowElapsedRealtime: Long, nowWallClockMillis: 
     )
 
 /**
- * 動作中または鳴動中に指定時間(extraMillis)延長する（docs/SPEC.md「動作中に1分単位で延長できる」）。
+ * 動作中または鳴動中に指定時間(extraMillis)延長する（docs/SPEC.md「タイマー」）。
  * 動作中・一時停止中は合計時間(totalMillis)と現在の残り時間の両方へ加算する。
  * 鳴動中(FINISHED)の場合は指定時間でタイマーを再開し、合計時間と残り時間をその時間に合わせてRUNNINGへ戻す。
  * どの場合も元の設定時間(originalTotalMillis)は変えない。リセットや停止で戻る先として残しておくため。

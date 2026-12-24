@@ -147,7 +147,7 @@ class AlarmRepositoryTest {
 
     @Test
     fun `日をまたぐセッションでは当日終了が前日をセッション開始日として書き込む`() = runTest {
-        // 23:00-01:00のセッション中、日付が変わった直後(0:15)に「今日はもう止める」を押した場合、
+        // 23:00-01:00のセッション中、日付が変わった直後(0:15)に「タームを終了」を押した場合、
         // 属するセッションは前日23:00に始まったものなのでskippedSessionStartは前日になる
         val repository = AlarmRepository(FakeAlarmDao())
         val id = repository.add(schedule(startMinutes = 23 * 60, endMinutes = 60))

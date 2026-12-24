@@ -16,13 +16,13 @@ import java.util.Calendar
 import kotlinx.coroutines.launch
 
 // start==endの単発アラームに必要なintervalMinutesの値。occurrenceCount()はspan==0のとき
-// intervalMinutesの値に関わらず常に1回になるため、鳴動回数には影響しない(docs/SPEC.md「鳴動回数」)
+// intervalMinutesの値に関わらず常に1回になるため、鳴動回数には影響しない(docs/SPEC.md「計算規則」)
 private const val DEGENERATE_INTERVAL_MINUTES = 5
 
 /**
- * 純正時計アプリを置き換えるための外部インテント(SET_ALARM/SHOW_ALARMS/DISMISS_ALARM/SNOOZE_ALARM)の受け口。
+ * 音声操作や他のアプリからの外部インテント(SET_ALARM/SHOW_ALARMS/DISMISS_ALARM/SNOOZE_ALARM)の受け口。
  * 画面を持たず、必要なときだけMainActivityへ委譲するか、鳴動中のRingingServiceへ操作を送って即finishする
- * (docs/SPEC.md「純正アプリを置き換えるために必要なもの」)。
+ * (docs/SPEC.md「外部からの受け口」)。
  */
 class AlarmIntentActivity : ComponentActivity() {
 
@@ -32,9 +32,9 @@ class AlarmIntentActivity : ComponentActivity() {
             AlarmClock.ACTION_SET_ALARM -> handleSetAlarm(intent)
             AlarmClock.ACTION_SHOW_ALARMS -> openMain(deepLinkAlarmId = null)
             // SEARCH_MODEは扱わない。鳴っているアラームを止めるだけの単純な動作にする
-            // (実装が重くなるため。docs/SPEC.mdでも許容されている簡略化)
+            // (条件に合うアラームを探す処理は、実装の重さに見合わないため作らない)
             AlarmClock.ACTION_DISMISS_ALARM -> stopRingingOrOpenScreen()
-            // スヌーズは作らないため、その回を止めるだけにする(docs/SPEC.md「スヌーズ」)。
+            // スヌーズは作らないため、その回を止めるだけにする(docs/SPEC.md「外部からの受け口」)。
             // 止める扱いなので、問題を出す回ではDISMISSと同じく止めずに鳴動画面を開く
             AlarmClock.ACTION_SNOOZE_ALARM -> stopRingingOrOpenScreen()
             else -> finish()
@@ -130,6 +130,7 @@ private fun daysExtraToDayOfWeekSet(intent: Intent): Set<DayOfWeek> {
     return calendarDays.mapNotNull(::calendarDayToDayOfWeek).toSet()
 }
 
+// Calendarの曜日定数1つをDayOfWeekへ変換する。外部から届く値なので、曜日に当たらなければnullを返して捨てる
 private fun calendarDayToDayOfWeek(calendarDay: Int): DayOfWeek? = when (calendarDay) {
     Calendar.MONDAY -> DayOfWeek.MONDAY
     Calendar.TUESDAY -> DayOfWeek.TUESDAY

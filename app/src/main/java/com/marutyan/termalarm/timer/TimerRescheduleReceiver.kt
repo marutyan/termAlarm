@@ -7,7 +7,7 @@ import com.marutyan.termalarm.notification.runAsync
 
 /**
  * 端末再起動後・アプリ更新後にタイマーを復元する
- * （docs/SPEC.md「端末を再起動した場合は、経過時間を復元して続ける」）。
+ * （docs/SPEC.md「タイマー」）。
  *
  * 再起動やアプリの入れ替えでAlarmManagerの予約もサービスも消えるため、そのままでは鳴らなくなる。
  * 予約を引き直し、再起動の後は動作中のタイマーの残り時間を今のelapsedRealtimeへ張り直す

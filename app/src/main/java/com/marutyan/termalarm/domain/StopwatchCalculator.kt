@@ -69,7 +69,7 @@ fun rebaseStopwatchAfterReboot(state: StopwatchState, nowElapsedRealtime: Long, 
 /**
  * ラップを1件記録する。ラップ番号は既存ラップ数+1、ラップ時間は直前ラップの合計との差分。
  * 直前ラップが無ければ計測開始からの経過時間そのものがラップ時間になる
- * (docs/SPEC.md「各ラップの時間と、その時点の合計を並べる」)。
+ * (docs/SPEC.md「ストップウォッチ」)。
  */
 fun recordLap(currentTotalMillis: Long, previousLaps: List<StopwatchLap>): StopwatchLap {
     val previousTotal = previousLaps.lastOrNull()?.totalMillis ?: 0L

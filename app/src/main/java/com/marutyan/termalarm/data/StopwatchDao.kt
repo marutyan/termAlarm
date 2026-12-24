@@ -16,6 +16,7 @@ interface StopwatchDao {
     @Query("SELECT * FROM stopwatch_state WHERE id = $STOPWATCH_SINGLETON_ID")
     fun observeState(): Flow<StopwatchStateEntity?>
 
+    // 今の状態を1回だけ読む。トランザクションの中で、書き込む値を決める前に使う
     @Query("SELECT * FROM stopwatch_state WHERE id = $STOPWATCH_SINGLETON_ID")
     suspend fun getStateOnce(): StopwatchStateEntity?
 
@@ -23,12 +24,15 @@ interface StopwatchDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertState(entity: StopwatchStateEntity)
 
+    // ラップを番号の昇順で流す
     @Query("SELECT * FROM stopwatch_lap ORDER BY lapNumber")
     fun observeLaps(): Flow<List<StopwatchLapEntity>>
 
+    // ラップを1回だけ読む。次の番号と、直前のラップからの差を決めるために使う
     @Query("SELECT * FROM stopwatch_lap ORDER BY lapNumber")
     suspend fun getLapsOnce(): List<StopwatchLapEntity>
 
+    // ラップを1件足す
     @Insert
     suspend fun insertLap(entity: StopwatchLapEntity)
 

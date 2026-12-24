@@ -41,6 +41,7 @@ object TimerScheduler {
         registerExact(context, id, nowElapsed + remaining)
     }
 
+    // 指定idのタイマーの完了予約を取り消す。予約が無ければ何も起きない
     fun cancel(context: Context, id: Long) {
         alarmManager(context).cancel(pendingIntent(context, id))
     }
@@ -56,12 +57,15 @@ object TimerScheduler {
         )
     }
 
+    // 予約と取り消しの両方で使うAlarmManagerの取得口
     private fun alarmManager(context: Context): AlarmManager =
         context.getSystemService(AlarmManager::class.java)
 
+    // 予約する時刻を決めるための、状態の読み出し口
     private fun repository(context: Context): TimerRepository =
         Repositories.timer(context)
 
+    // 完了時に送るPendingIntent。requestCodeをidにして、タイマーごとに別々の予約として扱う
     private fun pendingIntent(context: Context, id: Long): PendingIntent {
         val intent = Intent(context, TimerTriggerReceiver::class.java).putExtra(EXTRA_TIMER_ID, id)
         return PendingIntent.getBroadcast(

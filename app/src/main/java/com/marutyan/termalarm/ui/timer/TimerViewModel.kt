@@ -36,6 +36,7 @@ class TimerViewModel(private val repository: TimerRepository, context: Context) 
         viewModelScope.launch { TimerActions.start(appContext, durationMillis) }
     }
 
+    // 以下は通知のボタンと共通の操作。resetは設定した長さへ戻すことで、一覧からは消えない
     fun pause(id: Long) = run { TimerActions.pause(appContext, id) }
     fun resume(id: Long) = run { TimerActions.resume(appContext, id) }
     fun reset(id: Long) = run { TimerActions.stop(appContext, id) }

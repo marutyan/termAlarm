@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * アプリ全体の設定の永続化を担うリポジトリ。公開APIはdomain.AppSettingsのみを扱い、
- * Room固有の型(AppSettingsEntity)をui/settings層に漏らさない(AlarmRepository/WorldClockRepositoryと同じ方針)。
+ * Room固有の型(AppSettingsEntity)をui/settings層に漏らさない(AlarmRepositoryと同じ方針)。
  */
 class SettingsRepository(private val dao: AppSettingsDao) {
 

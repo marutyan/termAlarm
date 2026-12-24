@@ -22,6 +22,7 @@ class SettingsViewModel(
     private val repository: SettingsRepository,
 ) : ViewModel() {
 
+    // 画面に出す設定。読み込みが終わるまでは既定値を流すため、保存の元の値には使わない
     val settings: StateFlow<AppSettings> = repository.observe()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
@@ -30,6 +31,8 @@ class SettingsViewModel(
         viewModelScope.launch { repository.update(transform) }
     }
 
+    // 以下は画面の項目ごとの保存。それぞれ対応する1項目だけを書き換える。音のnullは、アラームでは既定の音、
+    // タイマーではアラームと同じ音を表す。消音までの時間のnullは自動で止めないことを表す
     fun setAlarmSoundUri(uri: String?) = update { it.copy(alarmSoundUri = uri) }
     fun setTimerSoundUri(uri: String?) = update { it.copy(timerSoundUri = uri) }
     fun setVibration(enabled: Boolean) = update { it.copy(vibration = enabled) }

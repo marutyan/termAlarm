@@ -5,14 +5,14 @@ import android.content.Context
 /**
  * Repositoryの組み立てを1か所へまとめる。
  *
- * これまで `SomeRepository(AlarmDatabase.getInstance(context).someDao())` を20か所以上で
- * 書き写していた。どのDaoを渡すかを間違えても気付きにくく、
+ * 使う場所ごとにDaoを取り出して組み立てると、渡すDaoを間違えても気付きにくく、
  * データベースの取り方を変えるときに直し漏れが出る。
  *
  * 依存を注入する仕組みは使わない方針のため、代わりにこの入口を通す。
  */
 object Repositories {
 
+    // 以下はテーブルごとのRepositoryの入口。DBの接続は共有なので、呼ぶたびに作ってよい
     fun alarm(context: Context): AlarmRepository =
         AlarmRepository(db(context).alarmDao())
 
@@ -28,5 +28,6 @@ object Repositories {
     fun wakeRecord(context: Context): WakeRecordRepository =
         WakeRecordRepository(db(context).ringRecordDao())
 
+    // アプリ全体で共有するDB接続
     private fun db(context: Context): AlarmDatabase = AlarmDatabase.getInstance(context)
 }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface AppSettingsDao {
+    /** 設定の1行を流す。まだ一度も保存していなければnullが届く。 */
     @Query("SELECT * FROM app_settings WHERE id = ${AppSettingsEntity.SINGLE_ROW_ID}")
     fun observe(): Flow<AppSettingsEntity?>
 
@@ -19,6 +20,7 @@ interface AppSettingsDao {
     @Query("SELECT * FROM app_settings WHERE id = ${AppSettingsEntity.SINGLE_ROW_ID}")
     suspend fun get(): AppSettingsEntity?
 
+    /** 1行しか持たないため、無ければ足し、あれば置き換える。画面からの変更は[update]を通す。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: AppSettingsEntity)
 

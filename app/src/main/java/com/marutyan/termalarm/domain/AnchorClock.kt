@@ -5,7 +5,7 @@ package com.marutyan.termalarm.domain
  *
  * 計測はSystemClock.elapsedRealtime()を基準にする。壁時計は時刻合わせで飛ぶため、普段は使わない。
  * ただしelapsedRealtimeは端末の再起動で0から数え直されるので、再起動をまたいだと分かるときだけ
- * 壁時計(currentTimeMillis)の差分で測る（docs/SPEC.md「計測の精度について」）。
+ * 壁時計(currentTimeMillis)の差分で測る（docs/SPEC.md「計測の精度」）。
  * 計算の中で再起動を判定する規則をここ1か所に置き、計算ごとに判定が食い違わないようにする。
  */
 

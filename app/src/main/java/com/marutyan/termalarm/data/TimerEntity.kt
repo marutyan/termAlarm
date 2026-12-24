@@ -26,6 +26,7 @@ data class TimerEntity(
     @ColumnInfo(defaultValue = "0") val originalTotalMillis: Long,
 )
 
+// 保存された行をdomain層のTimerStateへ変換する
 internal fun TimerEntity.toDomain() = TimerState(
     id = id,
     label = label,
@@ -44,6 +45,7 @@ internal fun TimerEntity.toDomain() = TimerState(
 internal fun timerRunStateOf(name: String): TimerRunState =
     TimerRunState.entries.firstOrNull { it.name == name } ?: TimerRunState.PAUSED
 
+// domain層のTimerStateをRoomで保存する行へ変換する
 internal fun TimerState.toEntity() = TimerEntity(
     id = id,
     label = label,

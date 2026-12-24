@@ -10,10 +10,10 @@ import kotlin.math.roundToInt
 // 1日の分数。日またぎ判定・時刻計算で繰り返し使う定数
 private const val MINUTES_PER_DAY = 1440
 
-// repeatDaysが空でない場合に探索する最大日数（今日を含め最大15日分＝2週間強）。SPEC「最大14日先まで探して見つからなければnull」に対応
+// repeatDaysが空でない場合に探索する最大日数（今日を含め最大15日分＝2週間強）。どの曜日も必ず含み、1週分を飛ばしても次の週で見つかる長さにする
 private const val MAX_SEARCH_DAYS_AHEAD = 14
 
-// 深夜をまたぐセッションかどうか。endMinutesがstartMinutesより小さい場合は日をまたぐ扱いにする（SPEC「鳴動回数」節）
+// 深夜をまたぐセッションかどうか。endMinutesがstartMinutesより小さい場合は日をまたぐ扱いにする（docs/SPEC.md「計算規則」）
 internal fun crossesMidnight(schedule: AlarmSchedule): Boolean = schedule.endMinutes < schedule.startMinutes
 
 // セッションの長さ(分)。日をまたぐ場合は24時間分を足して計算する
@@ -76,7 +76,7 @@ fun occurrenceCount(schedule: AlarmSchedule): Int =
 /**
  * 瞬間atが属するセッションの開始日を求める。
  * 日をまたぐスケジュールで、atの時刻がstartMinutesより前（＝日をまたいだ後の時間帯）にある場合は前日が開始日になる。
- * 「今日はもう止める」でskippedSessionStartへ書き込む値や、残り鳴動回数の計算に使う（docs/SPEC.md「用語」）。
+ * 「タームを終了」でskippedSessionStartへ書き込む値や、残り鳴動回数の計算に使う（docs/SPEC.md「計算規則」）。
  */
 fun sessionStartDate(schedule: AlarmSchedule, at: ZonedDateTime): LocalDate {
     val minuteOfDay = at.hour * 60 + at.minute
@@ -236,8 +236,8 @@ fun shouldCheckOneShotFinishedOnStop(
 /**
  * atで鳴っている回より後に残っている、そのセッション内の鳴動回数（現在鳴っている回は含めない）。
  * 例: 7:00〜9:00・5分間隔（全25回）で7:05（2回目）が鳴っている場合、7:10〜9:00の23回を返す。
- * 鳴動画面の「あと23回」表示と、「今日はもう止める」でキャンセルする対象回数に使う
- * （docs/SPEC.md「追記: 残り鳴動回数の数え方」）。atは実際の鳴動時刻と一致している前提。
+ * 鳴動画面の「あと23回」表示と、「タームを終了」で鳴らなくなる回数に使う
+ * （docs/SPEC.md「残り回数の数え方」）。atは実際の鳴動時刻と一致している前提。
  */
 fun remainingOccurrenceCount(schedule: AlarmSchedule, at: ZonedDateTime): Int {
     val sessionStart = sessionStartDate(schedule, at)
@@ -272,7 +272,7 @@ fun scheduleSummary(schedule: AlarmSchedule): String {
 }
 
 /**
- * 「今日はもう止める」を実行する意味があるかを返す。
+ * 「タームを終了」を実行する意味があるかを返す。
  * 有効なアラームで、これから鳴る回が残っている場合だけtrue。
  *
  * 一覧画面はこの判定で導線の表示を切り替える。押しても何も起きない状態で

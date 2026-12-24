@@ -163,6 +163,7 @@ object TimerActions {
         if (hasTickingTimer(repository(context).observeAll().first())) TimerForegroundService.start(context)
     }
 
+    // 状態の読み書きの入口
     private fun repository(context: Context): TimerRepository =
         Repositories.timer(context)
 }

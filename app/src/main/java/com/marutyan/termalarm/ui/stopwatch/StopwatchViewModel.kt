@@ -38,6 +38,7 @@ class StopwatchViewModel(private val repository: StopwatchRepository, context: C
     val state: StateFlow<StopwatchState?> = repository.observeState()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    // 刻んだラップの一覧。番号の昇順
     val laps: StateFlow<List<StopwatchLap>> = repository.observeLaps()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -46,14 +47,16 @@ class StopwatchViewModel(private val repository: StopwatchRepository, context: C
         if (current.runState == StopwatchRunState.IDLE) startStopwatch(now, nowWall) else current
     }
 
+    // 計測を止める。サービスは保存された状態を見て自分で止まるため、ここでは起こさない
     fun pause() = viewModelScope.launch {
         val (now, nowWall) = nowPair()
         repository.updateStateAtomically { pauseStopwatch(it, now, nowWall) }
     }
 
+    // 一時停止した時点の経過時間から計測を続ける
     fun resume() = updateAndEnsureService(::resumeStopwatch)
 
-    // リセットは経過時間を0に戻すと同時にラップも全て消す(docs/SPEC.md「リセット」)
+    // リセットは経過時間を0に戻すと同時にラップも全て消す(docs/SPEC.md「ストップウォッチ」)
     fun reset() = viewModelScope.launch {
         val (now, nowWall) = nowPair()
         repository.resetAtomically(resetStopwatch(now, nowWall))
@@ -76,6 +79,7 @@ class StopwatchViewModel(private val repository: StopwatchRepository, context: C
             StopwatchForegroundService.ensureRunning(appContext)
         }
 
+    // 操作した瞬間の時刻の組（elapsedRealtime、壁時計）。基準時刻は必ずこの2つを対で保存する
     private fun nowPair(): Pair<Long, Long> = SystemClock.elapsedRealtime() to System.currentTimeMillis()
 }
 

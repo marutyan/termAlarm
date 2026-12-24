@@ -17,6 +17,7 @@ class AlarmRepository(private val dao: AlarmDao) {
     fun observeAll(): Flow<List<AlarmSchedule>> =
         dao.observeAll().map { entities -> entities.map { it.toDomain() } }
 
+    // 保存されている最新の1件を読む。画面が持つ古い内容ではなくDBの値で判断したいときに使う。消されていればnullを返す
     suspend fun getById(id: Long): AlarmSchedule? = dao.getById(id)?.toDomain()
 
     // 新規追加。渡されたscheduleのidは無視され、自動採番された新しいidが返る
@@ -25,8 +26,10 @@ class AlarmRepository(private val dao: AlarmDao) {
     // タームの設定を保存する。二度寝チェックの予約時刻(pendingWakeCheckAt)は渡された値を使わず、保存済みの値を残す
     suspend fun update(schedule: AlarmSchedule) = dao.updateKeepingPendingWakeCheck(schedule.toEntity())
 
+    // タームを消す。予約の取り消しは含まないため、画面からはScheduleStoreを通す
     suspend fun delete(schedule: AlarmSchedule) = dao.delete(schedule.toEntity())
 
+    // 有効のフラグだけを書く。オンにするときの「今日を飛ばす」規則は[turnOn]が受け持つ
     suspend fun setEnabled(id: Long, enabled: Boolean) = dao.setEnabled(id, enabled)
 
     // 予約中の二度寝チェックの時刻（epoch milli）を保存する。予約を取り消した、または鳴った後はnullを渡す

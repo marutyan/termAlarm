@@ -36,6 +36,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 )
 @TypeConverters(Converters::class)
 abstract class AlarmDatabase : RoomDatabase() {
+    // テーブルごとのDAOの取得口。実装はRoomが生成し、Repositoriesだけから使う
     abstract fun alarmDao(): AlarmDao
     abstract fun timerDao(): TimerDao
     abstract fun stopwatchDao(): StopwatchDao

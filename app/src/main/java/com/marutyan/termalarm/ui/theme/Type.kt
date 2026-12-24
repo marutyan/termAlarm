@@ -77,7 +77,7 @@ val BodyStyle = TextStyle(
 /**
  * 画面に出す文字の下限。
  *
- * これより小さい文字は読めない人が出る（docs/SPEC.md「読みやすさ」）。
+ * これより小さい文字は読めない人が出る（docs/SPEC.md「読みやすさと操作しやすさの基準」）。
  * 値を1か所へ置き、下限を動かすときに取りこぼしが出ないようにする。
  */
 val TEXT_MIN_SIZE = 13.sp
@@ -86,7 +86,7 @@ val TEXT_MIN_SIZE = 13.sp
  * 補助文字用の基本スタイル。
  *
  * 画面の文字は13spを下限にする。11spはAppleのHIGが定める読みやすさの最低線だが、
- * 実機で見ると小さすぎた（docs/SPEC.md「読みやすさ」）。
+ * 実機で見ると小さすぎた（docs/SPEC.md「読みやすさと操作しやすさの基準」）。
  */
 val CaptionStyle = TextStyle(
     fontFamily = FontFamily.Default,
