@@ -14,7 +14,6 @@ import com.marutyan.termalarm.ui.alarms.AlarmsScreen
 import com.marutyan.termalarm.ui.alarms.AlarmsViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import org.junit.Assert.assertFalse

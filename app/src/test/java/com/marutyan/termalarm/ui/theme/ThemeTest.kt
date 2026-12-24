@@ -3,7 +3,6 @@ package com.marutyan.termalarm.ui.theme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import com.marutyan.termalarm.domain.AppTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -14,7 +14,6 @@ import com.marutyan.termalarm.alarm.RingingContent
 import com.marutyan.termalarm.alarm.showsEndTermCard
 import com.marutyan.termalarm.domain.AlarmSchedule
 import com.marutyan.termalarm.ui.theme.TermAlarmTheme
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
